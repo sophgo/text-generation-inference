@@ -94,3 +94,37 @@ def initialize_torch_distributed():
             logger.warning("torch.distributed is already initialized.")
 
         return torch.distributed.group.WORLD, RANK, WORLD_SIZE
+
+def initialize_torch_distributed_sophon():
+    return FakeGroup(RANK, WORLD_SIZE), RANK, WORLD_SIZE, [0]
+    import sccl
+    import torch_tpu
+    os.environ['OMPI_COMM_WORLD_RANK'] = str(RANK)
+    os.environ['OMPI_COMM_WORLD_SIZE'] = str(WORLD_SIZE)
+
+    assert WORLD_SIZE <= torch_tpu.tpu.device_count(), "Each process is one tpu"
+    options = sccl.ProcessGroupSCCLOptions()
+    # chip_map = get_chip_map()
+    chip_map = [0,1,2,3,4,5,6,7]
+    options.chip_map = chip_map
+    torch_tpu.tpu.set_device(chip_map[RANK])
+
+    if WORLD_SIZE == 1:
+        return FakeGroup(RANK, WORLD_SIZE), RANK, WORLD_SIZE, chip_map
+    else:
+        if os.getenv("DEBUG", None) == "1":
+            return FakeGroup(RANK, WORLD_SIZE), RANK, WORLD_SIZE, chip_map
+
+        if not torch.distributed.is_initialized():
+            # Call the init process.
+            torch.distributed.init_process_group(
+                backend="sccl",
+                world_size=WORLD_SIZE,
+                rank=RANK,
+                timeout=timedelta(seconds=60),
+                pg_options=options,
+            )
+        else:
+            logger.warning("torch.distributed is already initialized.")
+
+        return torch.distributed.group.WORLD, RANK, WORLD_SIZE, chip_map

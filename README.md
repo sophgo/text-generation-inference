@@ -1,345 +1,111 @@
-<div align="center">
+# 使用 SOPHON TPU 在 TGI 框架中推理 Llama2
 
-<a href="https://www.youtube.com/watch?v=jlMAX2Oaht0">
-  <img width=560 alt="Making TGI deployment optimal" src="https://huggingface.co/datasets/Narsil/tgi_assets/resolve/main/thumbnail.png">
-</a>
+本项目在[TGI v1.4.3版本](https://github.com/huggingface/text-generation-inference/releases/tag/v1.4.3)上支持 Llama2 使用 Sophon TPU SG2260进行推理。
 
-# Text Generation Inference
+目前支持 Llama2 7B 单芯片推理
 
-<a href="https://github.com/huggingface/text-generation-inference">
-  <img alt="GitHub Repo stars" src="https://img.shields.io/github/stars/huggingface/text-generation-inference?style=social">
-</a>
-<a href="https://huggingface.github.io/text-generation-inference">
-  <img alt="Swagger API documentation" src="https://img.shields.io/badge/API-Swagger-informational">
-</a>
+## Release 地址
 
-A Rust, Python and gRPC server for text generation inference. Used in production at [Hugging Face](https://huggingface.co)
-to power Hugging Chat, the Inference API and Inference Endpoint.
+ftp://172.28.141.89
 
-</div>
-
-## Table of contents
-
-  - [Get Started](#get-started)
-    - [Docker](#docker)
-    - [API documentation](#api-documentation)
-    - [Using a private or gated model](#using-a-private-or-gated-model)
-    - [A note on Shared Memory (shm)](#a-note-on-shared-memory-shm)
-    - [Distributed Tracing](#distributed-tracing)
-    - [Architecture](#architecture)
-    - [Local install](#local-install)
-    - [Local install (Nix)](#local-install-nix)
-  - [Optimized architectures](#optimized-architectures)
-  - [Run locally](#run-locally)
-    - [Run](#run)
-    - [Quantization](#quantization)
-  - [Develop](#develop)
-  - [Testing](#testing)
-
-Text Generation Inference (TGI) is a toolkit for deploying and serving Large Language Models (LLMs). TGI enables high-performance text generation for the most popular open-source LLMs, including Llama, Falcon, StarCoder, BLOOM, GPT-NeoX, and [more](https://huggingface.co/docs/text-generation-inference/supported_models). TGI implements many features, such as:
-
-- Simple launcher to serve most popular LLMs
-- Production ready (distributed tracing with Open Telemetry, Prometheus metrics)
-- Tensor Parallelism for faster inference on multiple GPUs
-- Token streaming using Server-Sent Events (SSE)
-- Continuous batching of incoming requests for increased total throughput
-- [Messages API](https://huggingface.co/docs/text-generation-inference/en/messages_api) compatible with Open AI Chat Completion API
-- Optimized transformers code for inference using [Flash Attention](https://github.com/HazyResearch/flash-attention) and [Paged Attention](https://github.com/vllm-project/vllm) on the most popular architectures
-- Quantization with :
-  - [bitsandbytes](https://github.com/TimDettmers/bitsandbytes)
-  - [GPT-Q](https://arxiv.org/abs/2210.17323)
-  - [EETQ](https://github.com/NetEase-FuXi/EETQ)
-  - [AWQ](https://github.com/casper-hansen/AutoAWQ)
-  - [Marlin](https://github.com/IST-DASLab/marlin)
-  - [fp8](https://developer.nvidia.com/blog/nvidia-arm-and-intel-publish-fp8-specification-for-standardization-as-an-interchange-format-for-ai/)
-- [Safetensors](https://github.com/huggingface/safetensors) weight loading
-- Watermarking with [A Watermark for Large Language Models](https://arxiv.org/abs/2301.10226)
-- Logits warper (temperature scaling, top-p, top-k, repetition penalty, more details see [transformers.LogitsProcessor](https://huggingface.co/docs/transformers/internal/generation_utils#transformers.LogitsProcessor))
-- Stop sequences
-- Log probabilities
-- [Speculation](https://huggingface.co/docs/text-generation-inference/conceptual/speculation) ~2x latency
-- [Guidance/JSON](https://huggingface.co/docs/text-generation-inference/conceptual/guidance). Specify output format to speed up inference and make sure the output is valid according to some specs..
-- Custom Prompt Generation: Easily generate text by providing custom prompts to guide the model's output
-- Fine-tuning Support: Utilize fine-tuned models for specific tasks to achieve higher accuracy and performance
-
-### Hardware support
-
-- [Nvidia](https://github.com/huggingface/text-generation-inference/pkgs/container/text-generation-inference)
-- [AMD](https://github.com/huggingface/text-generation-inference/pkgs/container/text-generation-inference) (-rocm)
-- [Inferentia](https://github.com/huggingface/optimum-neuron/tree/main/text-generation-inference)
-- [Intel GPU](https://github.com/huggingface/text-generation-inference/pull/1475)
-- [Gaudi](https://github.com/huggingface/tgi-gaudi)
-- [Google TPU](https://huggingface.co/docs/optimum-tpu/howto/serving)
-
-
-## Get Started
-
-### Docker
-
-For a detailed starting guide, please see the [Quick Tour](https://huggingface.co/docs/text-generation-inference/quicktour). The easiest way of getting started is using the official Docker container:
+其中包含项目代码、docker镜像和数据集
 
 ```shell
-model=HuggingFaceH4/zephyr-7b-beta
-# share a volume with the Docker container to avoid downloading weights every run
-volume=$PWD/data
-
-docker run --gpus all --shm-size 1g -p 8080:80 -v $volume:/data \
-    ghcr.io/huggingface/text-generation-inference:3.2.0 --model-id $model
+ftp 172.28.141.89
 ```
 
-And then you can make requests like
 
-```bash
-curl 127.0.0.1:8080/generate_stream \
-    -X POST \
-    -d '{"inputs":"What is Deep Learning?","parameters":{"max_new_tokens":20}}' \
-    -H 'Content-Type: application/json'
-```
+## 准备项目环境
 
-You can also use [TGI's Messages API](https://huggingface.co/docs/text-generation-inference/en/messages_api) to obtain Open AI Chat Completion API compatible responses.
+### 数据集
 
-```bash
-curl localhost:8080/v1/chat/completions \
-    -X POST \
-    -d '{
-  "model": "tgi",
-  "messages": [
-    {
-      "role": "system",
-      "content": "You are a helpful assistant."
-    },
-    {
-      "role": "user",
-      "content": "What is deep learning?"
-    }
-  ],
-  "stream": true,
-  "max_tokens": 20
-}' \
-    -H 'Content-Type: application/json'
-```
-
-**Note:** To use NVIDIA GPUs, you need to install the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html). We also recommend using NVIDIA drivers with CUDA version 12.2 or higher. For running the Docker container on a machine with no GPUs or CUDA support, it is enough to remove the `--gpus all` flag and add `--disable-custom-kernels`, please note CPU is not the intended platform for this project, so performance might be subpar.
-
-**Note:** TGI supports AMD Instinct MI210 and MI250 GPUs. Details can be found in the [Supported Hardware documentation](https://huggingface.co/docs/text-generation-inference/installation_amd#using-tgi-with-amd-gpus). To use AMD GPUs, please use `docker run --device /dev/kfd --device /dev/dri --shm-size 1g -p 8080:80 -v $volume:/data ghcr.io/huggingface/text-generation-inference:3.2.0-rocm --model-id $model` instead of the command above.
-
-To see all options to serve your models (in the [code](https://github.com/huggingface/text-generation-inference/blob/main/launcher/src/main.rs) or in the cli):
-```
-text-generation-launcher --help
-```
-
-### API documentation
-
-You can consult the OpenAPI documentation of the `text-generation-inference` REST API using the `/docs` route.
-The Swagger UI is also available at: [https://huggingface.github.io/text-generation-inference](https://huggingface.github.io/text-generation-inference).
-
-### Using a private or gated model
-
-You have the option to utilize the `HF_TOKEN` environment variable for configuring the token employed by
-`text-generation-inference`. This allows you to gain access to protected resources.
-
-For example, if you want to serve the gated Llama V2 model variants:
-
-1. Go to https://huggingface.co/settings/tokens
-2. Copy your CLI READ token
-3. Export `HF_TOKEN=<your CLI READ token>`
-
-or with Docker:
+从ftp服务器上下载数据集后解压：
 
 ```shell
-model=meta-llama/Meta-Llama-3.1-8B-Instruct
-volume=$PWD/data # share a volume with the Docker container to avoid downloading weights every run
-token=<your cli READ token>
-
-docker run --gpus all --shm-size 1g -e HF_TOKEN=$token -p 8080:80 -v $volume:/data \
-    ghcr.io/huggingface/text-generation-inference:3.2.0 --model-id $model
+tar -xjvf llama-2-7b-chat-hf.tar.bz2 llama-2-7b-chat-hf
 ```
 
-### A note on Shared Memory (shm)
+### Docker环境
 
-[`NCCL`](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/index.html) is a communication framework used by
-`PyTorch` to do distributed training/inference. `text-generation-inference` makes
-use of `NCCL` to enable Tensor Parallelism to dramatically speed up inference for large language models.
+#### 从 ftp 服务器下载docker镜像
 
-In order to share data between the different devices of a `NCCL` group, `NCCL` might fall back to using the host memory if
-peer-to-peer using NVLink or PCI is not possible.
-
-To allow the container to use 1G of Shared Memory and support SHM sharing, we add `--shm-size 1g` on the above command.
-
-If you are running `text-generation-inference` inside `Kubernetes`. You can also add Shared Memory to the container by
-creating a volume with:
-
-```yaml
-- name: shm
-  emptyDir:
-   medium: Memory
-   sizeLimit: 1Gi
-```
-
-and mounting it to `/dev/shm`.
-
-Finally, you can also disable SHM sharing by using the `NCCL_SHM_DISABLE=1` environment variable. However, note that
-this will impact performance.
-
-### Distributed Tracing
-
-`text-generation-inference` is instrumented with distributed tracing using OpenTelemetry. You can use this feature
-by setting the address to an OTLP collector with the `--otlp-endpoint` argument. The default service name can be
-overridden with the `--otlp-service-name` argument
-
-### Architecture
-
-![TGI architecture](https://huggingface.co/datasets/huggingface/documentation-images/resolve/main/TGI.png)
-
-Detailed blogpost by Adyen on TGI inner workings: [LLM inference at scale with TGI (Martin Iglesias Goyanes - Adyen, 2024)](https://www.adyen.com/knowledge-hub/llm-inference-at-scale-with-tgi)
-
-### Local install
-
-You can also opt to install `text-generation-inference` locally.
-
-First clone the repository and change directory into it:
+从ftp服务器上下载docker镜像文件后加载该镜像文件：
 
 ```shell
-git clone https://github.com/huggingface/text-generation-inference
-cd text-generation-inference
+bunzip2 -c docker-soph_tgi-\<TAG\>.tar.bz2 | docker load
 ```
 
-Then [install Rust](https://rustup.rs/) and create a Python virtual environment with at least
-Python 3.9, e.g. using `conda` or `python venv`:
+#### 手动编译 docker 镜像
 
 ```shell
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-
-#using conda
-conda create -n text-generation-inference python=3.11
-conda activate text-generation-inference
-
-#using python venv
-python3 -m venv .venv
-source .venv/bin/activate
+docker build -t soph_tgi:0.1-slim -f Dockerfile_sophon_slim .
 ```
 
-You may also need to install Protoc.
+### Runtime环境
 
-On Linux:
+SOPHGO官网或者FTP服务器下载tpuv7_runtime安装包，并根据其中《TPUV7-RUNTIME快速入门指南.pdf》在host进行安装
+
+下面同样提供了免安装版本，参考 《启动 Llama2 推理服务》章节
+
+
+## 启动 Llama2 推理服务
+### docker 启动 Llama2 推理服务
+
+docker 启动 Llama2 推理服务，将`模型权重`、`运行时目录`和`device`映射到docker容器中
+
+#### Cmodel 推理
 
 ```shell
-PROTOC_ZIP=protoc-21.12-linux-x86_64.zip
-curl -OL https://github.com/protocolbuffers/protobuf/releases/download/v21.12/$PROTOC_ZIP
-sudo unzip -o $PROTOC_ZIP -d /usr/local bin/protoc
-sudo unzip -o $PROTOC_ZIP -d /usr/local 'include/*'
-rm -f $PROTOC_ZIP
+docker run -td --restart always --name <CONTAINER_NAME> --shm-size 1g -p 8080:80 -v <DATA_PATH>:/data/llama-2-7b-chat-hf -v /opt/tpuv7:/opt/tpuv7 sophon_tgi:0.1-slim --model-id /data/llama-2-7b-chat-hf
 ```
 
-On MacOS, using Homebrew:
+说明：
+1. Cmodel模式下不需要映射device，但需要映射runtime目录
+2. `TPUTRAIN_CORE_NUM=<CORE_NUM>` 环境变量可以指定推理使用的TPU核数
+3. `CMODEL_FAST_EXEC=1` 环境变量可以指定是否用oneDNN加速Cmodel推理
+
+#### Device 推理
 
 ```shell
-brew install protobuf
+docker run -td --restart always --name <CONTAINER_NAME> --shm-size 1g -p 8080:80 --device /etc/sg-sophon-drv-<X>:/etc/sg-sophon-drv-<X> -v <DATA_PATH>:/data -v /opt/tpuv7:/opt/tpuv7 sophon_tgi:0.1 --model-id /data/llama-2-7b-chat-hf
 ```
 
-Then run:
+说明：
+1. Device推理时需要将device和runtime目录映射到docker容器内。`<X>`表示device ID，如果需要用到多个Device则需要将其全部映射到docker容器内
+2. `TPUTRAIN_CORE_NUM=<CORE_NUM>` 环境变量可以指定推理使用的TPU核数
+
+#### 免安装runtime方式
+
+解压runtime压缩包并映射到docker容器中
 
 ```shell
-BUILD_EXTENSIONS=True make install # Install repository and HF/transformer fork with CUDA kernels
-text-generation-launcher --model-id mistralai/Mistral-7B-Instruct-v0.2
+docker run -td --restart always --name <CONTAINER_NAME> --shm-size 1g -p 8080:80 --device /etc/sg-sophon-drv-<X>:/etc/sg-sophon-drv-<X> -v <DATA_PATH>:/data -v $(realpath tpuv7-runtime-emulator-onednn_0.1.0_x86_64/opt/tpuv7/tpuv7-runtime-emulator-onednn_0.1.0/):/opt/tpuv7/tpuv7-current sophon_tgi:0.1 --model-id /data/llama-2-7b-chat-hf
 ```
 
-**Note:** on some machines, you may also need the OpenSSL libraries and gcc. On Linux machines, run:
+
+docker容器创建后将自动启动TGI服务，在服务启动成功后可向服务器发送POST请求
+
+## 发送推理请求
+
+按如下格式向前文中映射的端口发送POST请求：
 
 ```shell
-sudo apt-get install libssl-dev gcc -y
+curl 127.0.0.1:8080/generate -X POST -d '{"inputs":"What is Deep Learning?","parameters":{"max_new_tokens":20}}' -H 'Content-Type: application/json'
 ```
 
-### Local install (Nix)
+其中，你可以设置最大生成token数量 `max_new_tokens`
 
-Another option is to install `text-generation-inference` locally using [Nix](https://nixos.org). Currently,
-we only support Nix on x86_64 Linux with CUDA GPUs. When using Nix, all dependencies can
-be pulled from a binary cache, removing the need to build them locally.
+## 日志
 
-First follow the instructions to [install Cachix and enable the TGI cache](https://app.cachix.org/cache/text-generation-inference).
-Setting up the cache is important, otherwise Nix will build many of the dependencies
-locally, which can take hours.
-
-After that you can run TGI with `nix run`:
+TGI服务启动成功后会在`logs/sophlog_0.log`文件中记录推理过程的日志信息,可通过如下形式查看:
 
 ```shell
-cd text-generation-inference
-nix run --extra-experimental-features nix-command --extra-experimental-features flakes . -- --model-id meta-llama/Llama-3.1-8B-Instruct
+docker exec <CONTAINER_NAME> tail -f logs/sophlog_0.log
 ```
 
-**Note:** when you are using Nix on a non-NixOS system, you have to [make some symlinks](https://danieldk.eu/Nix-CUDA-on-non-NixOS-systems#make-runopengl-driverlib-and-symlink-the-driver-library)
-to make the CUDA driver libraries visible to Nix packages.
 
-For TGI development, you can use the `impure` dev shell:
+## 项目代码发布地址
 
-```shell
-nix develop .#impure
-
-# Only needed the first time the devshell is started or after updating the protobuf.
-(
-cd server
-mkdir text_generation_server/pb || true
-python -m grpc_tools.protoc -I../proto/v3 --python_out=text_generation_server/pb \
-       --grpc_python_out=text_generation_server/pb --mypy_out=text_generation_server/pb ../proto/v3/generate.proto
-find text_generation_server/pb/ -type f -name "*.py" -print0 -exec sed -i -e 's/^\(import.*pb2\)/from . \1/g' {} \;
-touch text_generation_server/pb/__init__.py
-)
-```
-
-All development dependencies (cargo, Python, Torch), etc. are available in this
-dev shell.
-
-## Optimized architectures
-
-TGI works out of the box to serve optimized models for all modern models. They can be found in [this list](https://huggingface.co/docs/text-generation-inference/supported_models).
-
-Other architectures are supported on a best-effort basis using:
-
-`AutoModelForCausalLM.from_pretrained(<model>, device_map="auto")`
-
-or
-
-`AutoModelForSeq2SeqLM.from_pretrained(<model>, device_map="auto")`
+GitHub项目地址：https://github.com/sophgo/sophon-tgi （**GitHub代码仓暂不可用**，请移步 Gerrit 仓库 `	text-generation-inference`）
 
 
-
-## Run locally
-
-### Run
-
-```shell
-text-generation-launcher --model-id mistralai/Mistral-7B-Instruct-v0.2
-```
-
-### Quantization
-
-You can also run pre-quantized weights (AWQ, GPTQ, Marlin) or on-the-fly quantize weights with bitsandbytes, EETQ, fp8, to reduce the VRAM requirement:
-
-```shell
-text-generation-launcher --model-id mistralai/Mistral-7B-Instruct-v0.2 --quantize
-```
-
-4bit quantization is available using the [NF4 and FP4 data types from bitsandbytes](https://arxiv.org/pdf/2305.14314.pdf). It can be enabled by providing `--quantize bitsandbytes-nf4` or `--quantize bitsandbytes-fp4` as a command line argument to `text-generation-launcher`.
-
-Read more about quantization in the [Quantization documentation](https://huggingface.co/docs/text-generation-inference/en/conceptual/quantization).
-
-## Develop
-
-```shell
-make server-dev
-make router-dev
-```
-
-## Testing
-
-```shell
-# python
-make python-server-tests
-make python-client-tests
-# or both server and client tests
-make python-tests
-# rust cargo tests
-make rust-tests
-# integration tests
-make integration-tests
-```

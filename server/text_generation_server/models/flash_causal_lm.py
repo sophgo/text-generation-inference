@@ -83,6 +83,7 @@ from text_generation_server.models.metadata_kernels import (
 
 tracer = trace.get_tracer(__name__)
 
+import soph_config
 # Will be set in init
 SLIDING_WINDOW: Optional[int] = None
 
@@ -1549,6 +1550,19 @@ class FlashCausalLM(Model):
     ):
         # The warmup batch is the biggest batch we could ever receive
         self.kv_cache = []
+        if SYSTEM == 'sophtpu':
+            num_blocks = soph_config.KVCACHE_BLOCKS
+            logger.debug(f"Warmup on Soph TPU. num_blocks is set as {num_blocks}")
+            self.init_kv_cache(
+                num_blocks,
+                self.num_layers,
+                self.num_kv_heads,
+                self.head_size,
+                self.kv_cache_dtype,
+                self.device,
+            )
+            return int(num_blocks * BLOCK_SIZE)
+
         empty_cache()
 
         # Inspired by the original implementation in [vllm](https://github.com/vllm-project/vllm)
@@ -1987,6 +2001,54 @@ class FlashCausalLM(Model):
         else:
             prefill_logprobs = None
             next_token_logits = out
+        # logger.info(f'next_token_logits shape: {next_token_logits.shape}, value: {next_token_logits.cpu()}')
+
+        finished_prefilling = True
+        next_chunk_lengths = []
+        current_prefilling_mask = batch.prefilling_mask
+        if prefill:
+            if get_support_chunking():
+                next_prefilling_mask = []
+                # Budget in tokens for the next batch
+                # We remove (len(batch) - 1) to always have enough space for at least a single decode
+                # for the remaining requests -1 because the first request does not need to be removed from the budget
+                # (ex: you have one request in the batch, you want it to take the full budget not budget -1)
+                batch_budget = get_max_prefill_tokens() - (len(batch) - 1)
+                # We reverse to prioritize older requests
+                # zip() is not reversible so reverse the underlying lists instead
+                for cache_length, input_length, prompt_length in zip(
+                    reversed(batch.cache_lengths),
+                    reversed(batch.input_lengths),
+                    reversed(batch.prompt_lengths),
+                ):
+                    remaining_prefill_tokens = max(
+                        prompt_length - cache_length - input_length, 0
+                    )
+                    if remaining_prefill_tokens > 0:
+                        next_chunk_length = max(
+                            min(remaining_prefill_tokens, batch_budget), 1
+                        )
+                        batch_budget -= next_chunk_length
+                        finished_prefilling = False
+                        next_prefilling_mask.append(True)
+                    else:
+                        # FIXME: use true number of accepted tokens instead of 1
+                        # Since speculation will be turned off, this is always true
+                        next_chunk_length = 1
+                        next_prefilling_mask.append(False)
+                    next_chunk_lengths.append(next_chunk_length)
+
+                # Reverse back the obtained values²
+                next_chunk_lengths.reverse()
+                next_prefilling_mask.reverse()
+            else:
+                # The model does not support chunking
+                # We know we only do a single prefill
+                finished_prefilling = True
+                next_prefilling_mask = [False] * len(batch)
+
+            batch.prefilling = not finished_prefilling
+            batch.prefilling_mask = next_prefilling_mask
 
         finished_prefilling = True
         next_chunk_lengths = []
@@ -2049,6 +2111,17 @@ class FlashCausalLM(Model):
             batch.speculative_ids,
             speculative_logits,
         )
+
+        # tensor shapes here are very small, and cpu is efficient.
+        if out.device.type == 'tpu':
+            next_input_ids = next_input_ids.cpu()
+            accepted_ids = accepted_ids.cpu()
+            batch.input_ids = batch.input_ids.cpu()
+            batch.position_ids = batch.position_ids.cpu()
+            batch.slot_indices = batch.slot_indices.cpu()
+            batch.cu_seqlen_prefill = batch.cu_seqlen_prefill.cpu() if batch.cu_seqlen_prefill is not None else None
+            batch.all_input_ids_tensor = batch.all_input_ids_tensor.cpu()
+            batch.input_lengths_tensor = batch.input_lengths_tensor.cpu()
 
         batch_top_token_ids, batch_top_token_logprobs = batch_top_tokens(
             batch.top_n_tokens, batch.top_n_tokens_tensor, logprobs, accepted_ids
@@ -2152,9 +2225,10 @@ class FlashCausalLM(Model):
             batch.slot_indices += accepted_ids
 
         if prefill and prefill_logprobs:
-            # Get prefill logprobs with inplace softmax (avoid copying the `out` tensor (max_batch_prefill_tokens * vocab_size))
-            torch.log_softmax(out, -1, out=out)
-            prefill_logprobs_tensor = out
+            # Get prefill logprobs
+            prefill_logprobs_tensor = torch.log_softmax(out, -1)
+            # if prefill_logprobs_tensor.device.type == 'tpu':
+            #     prefill_tokens_indices = prefill_tokens_indices.to(prefill_logprobs_tensor.device)
             prefill_logprobs = torch.gather(
                 prefill_logprobs_tensor, 1, prefill_tokens_indices.view(-1, 1)
             )
@@ -2464,6 +2538,15 @@ class FlashCausalLM(Model):
             batch.prefill_cu_outlens = None
             batch.prefill_head_indices = None
             batch.prefill_next_token_indices = None
+
+        if out.device.type == 'tpu':
+            batch.all_input_ids_tensor = batch.all_input_ids_tensor.to(out.device)
+            batch.input_ids = batch.input_ids.to(out.device)
+            batch.position_ids = batch.position_ids.to(out.device)
+            batch.slot_indices = batch.slot_indices.to(out.device)
+            batch.cu_seqlen_prefill = batch.cu_seqlen_prefill.to(out.device) if batch.cu_seqlen_prefill is not None else None
+            batch.all_input_ids_tensor = batch.all_input_ids_tensor.to(out.device)
+            batch.input_lengths_tensor = batch.input_lengths_tensor.to(out.device)
 
         forward_ns = start_decode - start
         decode_ns = time.time_ns() - start_decode

@@ -187,6 +187,12 @@ except ImportError as e:
     SUPPORTS_WINDOWING = False
     FLASH_ATTENTION = False
 
+import soph_config
+if soph_config.USE_SOPHTPU:
+    from text_generation_server.models.flash_llama import (
+        FlashLlamaForCausalLM,
+    )
+
 if FLASH_ATTENTION:
     __all__.append(FlashCausalLM)
     __all__.append(IdeficsCausalLM)
@@ -983,7 +989,7 @@ def get_model(
             )
 
     elif model_type == LLAMA or model_type == PHI3 or model_type == GRANITE:
-        if FLASH_ATTENTION:
+        if FLASH_ATTENTION  or SYSTEM == 'sophtpu':
             return FlashCausalLM(
                 model_id=model_id,
                 model_class=FlashLlamaForCausalLM,

@@ -1,0 +1,31 @@
+FROM ghcr.io/huggingface/text-generation-inference:1.4
+
+ENV TPUTRAIN_CORE_NUM 1
+ENV DEVICE SOPHTPU
+
+ENV DEBUG_MODE OFF
+ENV DEBUG_HIDDEN_LAYERS 3
+
+WORKDIR /usr/src
+RUN rm -rf *
+
+COPY proto proto
+COPY server server
+COPY third-party third-party
+
+WORKDIR /usr/src/server
+RUN ["make", "install"]
+
+WORKDIR /usr/src/third-party
+RUN tar -xzvf torch-tpu*.tar.gz \
+ && mkdir -p /opt/tpuDNN && tar -xzvf tpuDNN-tpuv7*.tar.gz -C /opt/tpuDNN \
+ && mkdir -p /opt/oneDNN && tar -xzvf oneDNN*.tar.gz -C /opt/oneDNN
+
+RUN pip install ./dist/torch_tpu*.whl
+
+WORKDIR /usr/src
+
+RUN chmod +x server/soph_entrypoint.sh
+
+ENTRYPOINT ["./server/soph_entrypoint.sh"]
+CMD ["--json-output"]

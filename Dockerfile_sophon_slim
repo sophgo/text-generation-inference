@@ -1,0 +1,59 @@
+FROM ghcr.io/huggingface/text-generation-inference:1.4 as builder
+
+# soph run
+FROM ubuntu:22.04 as base
+
+# Text Generation Inference base env
+ENV HUGGINGFACE_HUB_CACHE=/data \
+    HF_HUB_ENABLE_HF_TRANSFER=1 \
+    PORT=80
+
+# soph envs
+ENV TPUTRAIN_CORE_NUM 1 \
+    DEVICE SOPHTPU \
+    DEBUG_MODE OFF \
+    DEBUG_HIDDEN_LAYERS 3 \
+    CMODEL_FAST_EXEC 1
+
+WORKDIR /usr/src
+
+COPY proto proto
+COPY server server
+COPY third-party third-party
+
+# python env
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3.10 python3-pip \
+ && update-alternatives --install /usr/bin/python python /usr/bin/python3.10 1 \
+ && update-alternatives --install /usr/bin/pip pip /usr/bin/pip3 1 \
+ && apt-get auto-remove \
+ && rm -rf /var/lib/apt/lists/*
+
+# copy something necessary in TGI but not used in tpu device
+COPY --from=builder /opt/conda/lib/python3.10/site-packages/flash_attn/ /usr/local/lib/python3.10/dist-packages/flash_attn/
+COPY --from=builder /opt/conda/lib/python3.10/site-packages/flash_attn_*.so /usr/local/lib/python3.10/dist-packages/
+COPY --from=builder /opt/conda/lib/python3.10/site-packages/rotary_emb*.so /usr/local/lib/python3.10/dist-packages/
+
+# copy bins
+COPY --from=builder /usr/local/bin/text-generation-* /usr/local/bin/
+
+# compile TGI
+RUN cd server && \
+    pip install -r requirements_sophgo.txt --no-cache-dir && \
+    mkdir -p text_generation_server/pb && \
+    python -m grpc_tools.protoc -I../proto --python_out=text_generation_server/pb \
+        --grpc_python_out=text_generation_server/pb --mypy_out=text_generation_server/pb ../proto/generate.proto && \
+    find text_generation_server/pb/ -type f -name "*.py" -print0 -exec sed -i -e 's/^\(import.*pb2\)/from . \1/g' {} \; && \
+    touch text_generation_server/pb/__init__.py && \
+    pip install -r requirements_common.txt --no-cache-dir && \
+    pip install -e . --no-cache-dir
+
+# extract Sophon related packages
+
+RUN cd third-party \
+ && tar -xzvf torch-tpu*.tar.gz \
+ && pip install ./dist/torch_tpu*.whl \
+ && rm -rf *
+
+RUN chmod +x server/soph_entrypoint.sh
+ENTRYPOINT ["./server/soph_entrypoint.sh"]
+CMD ["--json-output"]

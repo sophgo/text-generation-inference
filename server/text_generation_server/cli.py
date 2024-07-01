@@ -80,6 +80,13 @@ def serve(
         backtrace=True,
         diagnose=False,
     )
+    soph_log_file = f'logs/sophlog_{os.getenv("RANK", "0")}.log'
+    if os.path.exists(soph_log_file):
+        os.remove(soph_log_file)
+    logger.add(
+        soph_log_file,
+        level='DEBUG',
+    )
 
     # Import here after the logger is added to log potential import exceptions
     from text_generation_server import server

@@ -229,7 +229,10 @@ class Weights:
         ):
             tensor = tensor.to(dtype=self.dtype)
         if to_device:
-            tensor = tensor.to(device=self.device)
+            if soph_config.SKIP_H2D:
+                tensor = torch.empty_like(tensor, device=self.device)
+            else:
+                tensor = tensor.to(device=self.device)
         return tensor
 
     def get_partial_sharded(
@@ -389,7 +392,10 @@ class Weights:
         else:
             raise NotImplementedError("Let's make that generic when needed")
         tensor = tensor.to(dtype=self.dtype)
-        tensor = tensor.to(device=self.device)
+        if soph_config.SKIP_H2D:
+            tensor = torch.empty_like(tensor, device=self.device)
+        else:
+            tensor = tensor.to(device=self.device)
         return tensor
 
     def get_weights_row(self, prefix: str):

@@ -1,0 +1,14 @@
+--find-links https://download.pytorch.org/whl/torch_stable.html
+
+grpcio-tools==1.51.1
+mypy-protobuf==3.4.0
+types-protobuf>=3.20.4
+
+torch==2.1.1+cpu
+
+outlines==0.0.27
+bitsandbytes==0.41.3
+accelerate==0.25.0
+texttable==1.7.0
+datasets==2.18.0
+peft==0.8.2

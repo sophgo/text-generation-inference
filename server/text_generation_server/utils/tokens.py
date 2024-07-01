@@ -20,6 +20,8 @@ from text_generation_server.utils.logits_process import (
 from text_generation_server.utils.watermark import WatermarkLogitsProcessor
 from transformers import PreTrainedTokenizerBase, RepetitionPenaltyLogitsProcessor
 
+import soph_config
+from loguru import logger
 
 class NextTokenChooser:
     def __init__(
@@ -332,6 +334,8 @@ class HeterogeneousNextTokenChooser:
         speculative_scores: Optional[torch.Tensor] = None,
         verbose=False,
     ):
+        # logger.info(f'input_ids shape: {input_ids.shape}, value: {input_ids.cpu()}')
+        # logger.info(f'scores shape: {scores.shape}, value: {scores.cpu()}')
         if speculated_ids is not None:
             B = scores.shape[0] // (speculated_ids.shape[1] + 1)
             S = speculated_ids.shape[1] + 1
@@ -341,7 +345,7 @@ class HeterogeneousNextTokenChooser:
             S = 1
             scores = scores.view(B, S, -1)
 
-        next_ids = torch.zeros((B, S), device=scores.device, dtype=torch.long)
+        next_ids = torch.zeros((B, S), device=scores.device, dtype=torch.int if scores.device.type == 'tpu' else torch.long)
 
         for j in range(S):
             _scores = scores[:, j]
@@ -396,7 +400,14 @@ class HeterogeneousNextTokenChooser:
             accepted_ids = torch.ones_like(next_ids)
             logprobs = alllogprobs
 
-        next_logprobs = torch.gather(logprobs, 1, next_ids.view(-1, 1)).view(-1)
+        if next_ids.dtype != torch.int64:
+            next_ids = next_ids.type(torch.int64)
+        if soph_config.DEBUG_MODE:
+            next_ids = torch.zeros_like(next_ids, device='cpu').to(next_ids.device)
+        # TODO next_ids will be pollute by gather
+        # logger.info(f'next_ids shape: {next_ids.shape}, value: {next_ids.cpu()}')
+        next_logprobs = torch.gather(logprobs.cpu(), 1, next_ids.cpu().view(-1, 1)).view(-1).to(next_ids.device)
+        # next_logprobs = torch.gather(logprobs, 1, next_ids.view(-1, 1)).view(-1)
 
         if speculate > 0:
             if speculative_scores is not None:

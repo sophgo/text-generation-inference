@@ -181,6 +181,7 @@ class TextGenerationService(generate_pb2_grpc.TextGenerationServiceServicer):
                 concat_ns = time.time_ns() - start_concat
 
         generations, next_batch, timings = self.model.generate_token(batch)
+        logger.info(f'{generations=}')
         self.cache.set(next_batch)
 
         return generate_pb2.PrefillResponse(
@@ -216,6 +217,7 @@ class TextGenerationService(generate_pb2_grpc.TextGenerationServiceServicer):
             concat_ns = None
 
         generations, next_batch, timings = self.model.generate_token(batch)
+        logger.info(f'{generations=}')
         self.cache.set(next_batch)
 
         return generate_pb2.DecodeResponse(
