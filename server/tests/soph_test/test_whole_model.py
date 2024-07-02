@@ -34,10 +34,13 @@ import soph_config
 if soph_config.TENSOR_DUMP:
     DECODE_TOKEN_LEN = 2
 
-def default_llama_model():
-        model_id =  '/data/llama-2-7b-chat-hf'
+def default_llama_model(quantize):
+        if quantize == 'gptq':
+            model_id =  '/data/Llama-2-7b-Chat-GPTQ'
+        else:
+            model_id =  '/data/llama-2-7b-chat-hf'
+        quantize = quantize
         revision = None
-        quantize = None
         sepculate = None
         dtype = 'float16'
         trust_remote_code = False
@@ -91,8 +94,8 @@ def defatult_multi_batch_pb(num_request):
     batch_pb = generate_pb2.Batch(id=1, requests=requests, size=num_request)
     return batch_pb
 
-def test_whole_model(batches=1):
-    model = default_llama_model()
+def test_whole_model(batches=1, quantize=None):
+    model = default_llama_model(quantize)
     # num_blocks = batches * 2
     num_blocks = 4096
     cache_manager = set_cache_manager(
@@ -127,3 +130,4 @@ def test_whole_model(batches=1):
 
 if __name__ == '__main__':
     test_whole_model(1)
+    # test_whole_model(1, quantize='gptq')#test w4a16

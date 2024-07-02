@@ -1,6 +1,7 @@
 from text_generation_server.utils.convert import convert_file, convert_files
 from text_generation_server.utils.dist import initialize_torch_distributed, initialize_torch_distributed_sophon
 from text_generation_server.utils.weights import Weights
+from text_generation_server.utils.soph_weights import SophWeights
 from text_generation_server.utils.peft import download_and_unload_peft
 from text_generation_server.utils.hub import (
     weight_files,
