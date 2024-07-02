@@ -1,9 +1,5 @@
 #!/bin/bash
 
-set -e
-set -o pipefail
-trap 'echo "An error occurred. Exiting..."; exit 1;' ERR
-
 TORCH_TPU_TOP=$(pip show torch_tpu | grep Location | cut -d " " -f 2)/torch_tpu/
 RUNTIME_TOP="/opt/tpuv7/tpuv7-current"
 

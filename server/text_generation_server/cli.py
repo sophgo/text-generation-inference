@@ -87,6 +87,9 @@ def serve(
         soph_log_file,
         level='DEBUG',
     )
+    import soph_config
+    soph_cfgs = {item: getattr(soph_config, item) for item in dir(soph_config) if item.isupper()}
+    logger.info(f'CFGs inf soph_config: {soph_cfgs}')
 
     # Import here after the logger is added to log potential import exceptions
     from text_generation_server import server
