@@ -27,6 +27,8 @@ IMAGE_TAG="0.1-slim"
 DOCKERFILE="Dockerfile_sophon_slim"
 
 COMMIT_ID=$(git rev-parse --short HEAD)
+DATE=$(date +%Y%m%d)
+TORCH_TPU_COMMIT_ID=$(ls third-party/ | awk -F'[_.]' '{print $(NF-2)}')
 
 # clean docker image
 if [ -n "$(docker images -q ${IMAGE_NAME}:${IMAGE_TAG} 2> /dev/null)" ]; then
@@ -35,7 +37,7 @@ fi
 
 # build & export docker image
 docker build --build-arg PIP_INDEX_URL=${PIP_INDEX_URL} -f ${DOCKERFILE} -t ${IMAGE_NAME}:${IMAGE_TAG} .
-docker save ${IMAGE_NAME}:${IMAGE_TAG} | bzip2 > docker-${IMAGE_NAME}-${IMAGE_TAG}-${COMMIT_ID}.tar.bz2
+docker save ${IMAGE_NAME}:${IMAGE_TAG} | bzip2 > docker-${IMAGE_NAME}-${IMAGE_TAG}-${DATE}-${COMMIT_ID}-${TORCH_TPU_COMMIT_ID}.tar.bz2
 
 # clean docker iamge
 if docker images -q ${IMAGE_NAME}:${IMAGE_TAG}; then
