@@ -2,6 +2,26 @@
 
 set -e
 
+PIP_INDEX_URL="https://pypi.tuna.tsinghua.edu.cn/simple"
+
+# parse args
+while [[ "$#" -gt 0 ]]; do
+    case $1 in
+        --pip-index-url)
+            PIP_INDEX_URL="$2"
+            shift 2
+            ;;
+        --pip-index-url=*)
+            PIP_INDEX_URL="${1#*=}"
+            shift 1
+            ;;
+	*)
+	    shift 1
+	    ;;
+    esac
+done
+echo PIP_INDEX_URL: ${PIP_INDEX_URL}
+
 IMAGE_NAME="soph_tgi"
 IMAGE_TAG="0.1-slim"
 DOCKERFILE="Dockerfile_sophon_slim"
@@ -14,7 +34,7 @@ if [ -n "$(docker images -q ${IMAGE_NAME}:${IMAGE_TAG} 2> /dev/null)" ]; then
 fi
 
 # build & export docker image
-docker build -f ${DOCKERFILE} -t ${IMAGE_NAME}:${IMAGE_TAG} .
+docker build --build-arg PIP_INDEX_URL=${PIP_INDEX_URL} -f ${DOCKERFILE} -t ${IMAGE_NAME}:${IMAGE_TAG} .
 docker save ${IMAGE_NAME}:${IMAGE_TAG} | bzip2 > docker-${IMAGE_NAME}-${IMAGE_TAG}-${COMMIT_ID}.tar.bz2
 
 # clean docker iamge
