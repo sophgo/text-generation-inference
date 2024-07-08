@@ -17,11 +17,12 @@ ENV TPUTRAIN_CORE_NUM=1 \
     DEBUG_HIDDEN_LAYERS=3 \
     CMODEL_FAST_EXEC=1
 
+ENV LD_LIBRARY_PATH=/opt/lib:$LD_LIBRARY_PATH
+
 WORKDIR /usr/src
 
 COPY proto proto
 COPY server server
-COPY third-party third-party
 
 # python env
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3.10 python3-pip libomp-dev libgomp1 \
@@ -48,12 +49,16 @@ RUN cd server && \
     touch text_generation_server/pb/__init__.py && \
     pip install -r requirements_common.txt --no-cache-dir --index-url ${PIP_INDEX_URL} && \
     pip install -e . --no-cache-dir --index-url ${PIP_INDEX_URL} && \
-    find "$(python -c "import site; print(site.getsitepackages()[0])")/torch/lib/" -name libgomp*.so.1 -exec ln -sf "$(find / -name libomp.so -print -quit)" "{}" \;
+    mkdir -p /opt/lib && \
+    find "$(python -c "import site; print(site.getsitepackages()[0])")/torch/lib/" -name libgomp*.so.1 -exec sh -c 'ln -sf "$(find / -name libomp.so -print -quit)" "/opt/lib/$(basename {})"' \;
 
 # extract Sophon related packages
+COPY third-party third-party
+
 RUN cd third-party \
  && tar -xzvf torch-tpu*.tar.gz \
  && pip install ./dist/torch_tpu*.whl \
+ && apt install ./tpuv7-runtime-emulator-onednn_*_amd64.deb \
  && rm -rf *
 
 RUN chmod +x server/soph_entrypoint.sh
