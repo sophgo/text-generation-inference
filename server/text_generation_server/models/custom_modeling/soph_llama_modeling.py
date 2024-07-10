@@ -6,6 +6,8 @@ import torch.distributed
 from torch import nn
 from transformers.configuration_utils import PretrainedConfig
 from typing import Optional, List, Tuple
+import soph_config
+import torch_tpu
 
 from text_generation_server.utils.soph_layers import (
     SophTensorParallelRowLinear as TensorParallelRowLinear,
