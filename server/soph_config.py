@@ -12,6 +12,7 @@ TENSOR_DUMP_PATH = os.getenv("TENSOR_DUMP_PATH", "/workspace/dumped_tensors/")
 
 # some envs for PLD
 SKIP_H2D = os.getenv("SKIP_H2D", "OFF").upper() == "ON"
+USE_DUMMY_DATA = os.getenv("USE_DUMMY_DATA", "OFF").upper() == "ON"
 
 from loguru import logger
 @staticmethod

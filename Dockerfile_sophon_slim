@@ -14,7 +14,7 @@ ENV HUGGINGFACE_HUB_CACHE=/data \
 ENV TPUTRAIN_CORE_NUM=1 \
     DEVICE=SOPHTPU \
     DEBUG_MODE=OFF \
-    DEBUG_HIDDEN_LAYERS=3 \
+    DEBUG_HIDDEN_LAYERS=1 \
     CMODEL_FAST_EXEC=1
 
 ENV LD_LIBRARY_PATH=/opt/lib:$LD_LIBRARY_PATH
@@ -23,6 +23,7 @@ WORKDIR /usr/src
 
 COPY proto proto
 COPY server server
+COPY models /data
 
 # python env
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3.10 python3-pip libomp-dev libgomp1 \

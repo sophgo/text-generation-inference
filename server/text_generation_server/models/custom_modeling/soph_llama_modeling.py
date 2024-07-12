@@ -9,16 +9,14 @@ from typing import Optional, List, Tuple
 import soph_config
 import torch_tpu
 
-from text_generation_server.utils.soph_layers import (
-    SophTensorParallelRowLinear as TensorParallelRowLinear,
-    SophTensorParallelColumnLinear as TensorParallelColumnLinear,
-    get_linear,
-)
-
 from text_generation_server.utils.layers import (
     PositionRotaryEmbedding,
+    TensorParallelRowLinear,
+    TensorParallelColumnLinear,
     TensorParallelEmbedding,
-    TensorParallelHead,)
+    TensorParallelHead,
+    get_linear,
+)
 
 from loguru import logger
 
@@ -212,7 +210,7 @@ class SophLlamaAttention():
         # logger.error(f'{attention_out.cpu()}')
 
     @staticmethod
-    def load_attention(config, prefix, weights, operation = None):
+    def load_attention(config, prefix, weights, **kwargs):
         if config.num_attention_heads != config.num_key_value_heads:
             return SophLlamaAttention._load_gqa(config, prefix, weights)
         else:
@@ -230,7 +228,7 @@ class SophLlamaAttention():
                     dim=0,
                     weights=weights,
                     bias=False,
-                    operation=operation
+                    **kwargs
                 )
 
     @staticmethod
@@ -289,8 +287,8 @@ class FlashLlamaAttention(torch.nn.Module):
             'weight_scales': self.reorder_weight_scale,
             'zeros': self.reorder_zeros
         }
-        self.query_key_value_prefill = SophLlamaAttention.load_attention(config, prefix, weights, operations_prefill)
-        self.query_key_value_decode = SophLlamaAttention.load_attention(config, prefix, weights, operations_decode)
+        self.query_key_value_prefill = SophLlamaAttention.load_attention(config, prefix, weights, operation=operations_prefill)
+        self.query_key_value_decode = SophLlamaAttention.load_attention(config, prefix, weights, operation=operations_decode)
 
         self.o_proj_prefill = TensorParallelRowLinear.load(
             config,
