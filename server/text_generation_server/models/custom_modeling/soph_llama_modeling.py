@@ -291,29 +291,27 @@ class FlashLlamaAttention(torch.nn.Module):
         self.num_heads = self.num_heads // weights.process_group.size()
         self.num_key_value_heads = (config.num_key_value_heads // weights.process_group.size())
 
-        operations_prefill = {
-            'is_prefill' : True,
-        }
         operations_decode = {
-            'is_prefill': False,
-            'weight_scales': self.reorder_weight_scale,
+            'weight': self.reorder_weight_scale,
+            'scales': self.reorder_weight_scale,
             'zeros': self.reorder_zeros
         }
-        self.query_key_value_prefill = SophLlamaAttention.load_attention(config, prefix, weights, operation=operations_prefill)
-        self.query_key_value_decode = SophLlamaAttention.load_attention(config, prefix, weights, operation=operations_decode)
+        self.query_key_value_prefill = SophLlamaAttention.load_attention(config, prefix, weights, is_prefill=True)
+        self.query_key_value_decode = SophLlamaAttention.load_attention(config, prefix, weights, is_prefill=False, operation=operations_decode)
 
         self.o_proj_prefill = TensorParallelRowLinear.load(
             config,
             prefix=f"{prefix}.o_proj",
             weights=weights,
             bias=False,
-            operation=operations_prefill
+            is_prefill=True,
         )
         self.o_proj_decode = TensorParallelRowLinear.load(
             config,
             prefix=f"{prefix}.o_proj",
             weights=weights,
             bias=False,
+            is_prefill=False,
             operation=operations_decode
         )
 
@@ -401,7 +399,6 @@ class SophLlamaMLP(nn.Module):
         super().__init__()
 
         operation = {
-            'is_prefill': False,
             'qweight': self.reorder_qweight,
             'qzeros_up_gate': self.reorder_qzeros_up_gate,
             'scales_up_gate': self.reorder_scales_up_gate,
