@@ -19,7 +19,7 @@ from loguru import logger
 def torch_tensor_dump(tensor, name):
     import torch
     logger.info(f"Dump pytorch tensor: {name}, shape: {tensor.shape}")
-    path = f'{TENSOR_DUMP_PATH}/others/{"tpu" if USE_SOPHTPU else "gpu"}'
+    path = f'{TENSOR_DUMP_PATH}/others/{os.getenv("RANK", "0")}/{"tpu" if USE_SOPHTPU else "gpu"}'
     os.makedirs(path, exist_ok=True)
     file_name = f'{name}.pth'
     torch.save(tensor, os.path.join(path, file_name))

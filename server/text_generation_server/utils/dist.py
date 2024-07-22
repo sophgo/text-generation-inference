@@ -9,6 +9,11 @@ from text_generation_server.utils.import_utils import SYSTEM
 RANK = int(os.getenv("RANK", "0"))
 WORLD_SIZE = int(os.getenv("WORLD_SIZE", "1"))
 
+if os.getenv("OMPI_COMM_WORLD_RANK"):
+    RANK = os.getenv("OMPI_COMM_WORLD_RANK")
+if os.getenv("OMPI_COMM_WORLD_SIZE"):
+    WORLD_SIZE = os.getenv("OMPI_COMM_WORLD_SIZE")
+
 # CUDA memory fraction
 MEMORY_FRACTION = float(os.getenv("CUDA_MEMORY_FRACTION", "1.0"))
 
@@ -50,7 +55,7 @@ def initialize_torch_distributed():
         from torch.distributed import ProcessGroupNCCL
 
         # Set the device id.
-        assert WORLD_SIZE <= torch.cuda.device_count(), "Each process is one gpu"
+        # assert WORLD_SIZE <= torch.cuda.device_count(), "Each process is one gpu"
         device = RANK % torch.cuda.device_count()
         torch.cuda.set_device(device)
         torch.cuda.set_per_process_memory_fraction(MEMORY_FRACTION, device)
@@ -96,13 +101,12 @@ def initialize_torch_distributed():
         return torch.distributed.group.WORLD, RANK, WORLD_SIZE
 
 def initialize_torch_distributed_sophon():
-    return FakeGroup(RANK, WORLD_SIZE), RANK, WORLD_SIZE, [0]
     import sccl
     import torch_tpu
     os.environ['OMPI_COMM_WORLD_RANK'] = str(RANK)
     os.environ['OMPI_COMM_WORLD_SIZE'] = str(WORLD_SIZE)
 
-    assert WORLD_SIZE <= torch_tpu.tpu.device_count(), "Each process is one tpu"
+    # assert WORLD_SIZE <= torch_tpu.tpu.device_count(), "Each process is one tpu"
     options = sccl.ProcessGroupSCCLOptions()
     # chip_map = get_chip_map()
     chip_map = [0,1,2,3,4,5,6,7]
@@ -121,7 +125,7 @@ def initialize_torch_distributed_sophon():
                 backend="sccl",
                 world_size=WORLD_SIZE,
                 rank=RANK,
-                timeout=timedelta(seconds=60),
+                timeout=timedelta(seconds=6000),
                 pg_options=options,
             )
         else:

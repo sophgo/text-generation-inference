@@ -594,6 +594,7 @@ class FlashLlamaModel(torch.nn.Module):
 
         residual = None
         for i, layer in enumerate(self.layers):
+            os.environ['LAYER_IDX'] = str(i)
             hidden_states, residual = layer(
                 hidden_states,
                 residual,

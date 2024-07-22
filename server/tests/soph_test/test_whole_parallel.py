@@ -1,4 +1,5 @@
 import torch
+import numpy as np
 import torch.nn as nn
 import torch.nn.functional as F
 import torch.distributed as dist
@@ -16,8 +17,17 @@ from text_generation_server.models.cache_manager import (
     BLOCK_SIZE,
 )
 
-import soph_config
+seed = 1234
+torch.manual_seed(seed)
+np.random.seed(seed)
+
+# import soph_config
 from loguru import logger
+
+if os.getenv('OMPI_COMM_WORLD_RANK'):
+    os.environ['RANK'] = os.getenv('OMPI_COMM_WORLD_RANK', 0)
+if os.getenv('OMPI_COMM_WORLD_SIZE'):
+    os.environ['WORLD_SIZE'] = os.getenv('OMPI_COMM_WORLD_SIZE', 0)
 
 RANK = int(os.getenv("RANK", "0"))
 DECODE_TOKEN_LEN = int(os.getenv("DECODE_TOKEN_LEN", "10"))
@@ -94,8 +104,11 @@ def test_whole_model(batches=1):
     generated_text = {}
     print('*' * 30 + '  RESULTS  ' + '*' * 30)
     for i in range(DECODE_TOKEN_LEN):
+        os.environ['TOKEN_IDX'] = str(i)
+        os.environ['LAYER_IDX'] = '0'
         logger.debug(f"Generating {i}th token...")
         generations, next_batch, (forward_ns, decode_ns) = model.generate_token(next_batch)
+        logger.info(f'{generations=}')
         print(f"forward_ns: {forward_ns}, decode_ns: {decode_ns}")
         for generation in generations:
             if i == 0:
