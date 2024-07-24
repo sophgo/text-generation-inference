@@ -372,7 +372,7 @@ class FlashLlamaAttention(torch.nn.Module):
             # prefill
             save_slots = block_tables * block_size
             fetch_slots = None
-            logger.info(f'<save_slots> shape: {save_slots.shape}, value: {save_slots.cpu()}')
+            logger.debug(f'<save_slots> shape: {save_slots.shape}, value: {save_slots.cpu()}')
             SophLlamaAttention.PrefillProcess(attn_output, query, key, value, kv_cache[0], kv_cache[1],
                                               cos, sin, input_lengths, save_slots, fetch_slots, mask,
                                               block_tables.size(1), max_s, block_size, self.softmax_scale)
@@ -381,8 +381,8 @@ class FlashLlamaAttention(torch.nn.Module):
             # decode
             save_slots = slots.unsqueeze(1)
             fetch_slots = block_tables * block_size
-            logger.info(f'<save_slots> shape: {save_slots.shape}, value: {save_slots.cpu()}')
-            logger.info(f'<fetch_slots> shape: {fetch_slots.shape}, value: {fetch_slots.cpu()}')
+            logger.debug(f'<save_slots> shape: {save_slots.shape}, value: {save_slots.cpu()}')
+            logger.debug(f'<fetch_slots> shape: {fetch_slots.shape}, value: {fetch_slots.cpu()}')
             SophLlamaAttention.DecodeProcess(attn_output, query, key, value, kv_cache[0], kv_cache[1],
                                              cos, sin, input_lengths, save_slots, fetch_slots, mask,
                                              block_tables.size(1), max_s, block_size, self.softmax_scale)
@@ -533,10 +533,10 @@ class FlashLlamaLayer(nn.Module):
         attn_output_buffer,
         mlp_output
     ):
-        logger.info(f'Enter FlashLlamaLayer...')
-        logger.info(f'<slots> shape: {slots.shape}, value: {slots.cpu()}')
+        logger.debug(f'Enter FlashLlamaLayer...')
+        logger.debug(f'<slots> shape: {slots.shape}, value: {slots.cpu()}')
         normed_hidden_states, res = self.input_layernorm_soph(hidden_states, residual)
-        logger.info(f'After input_layernorm_soph, <normed_hidden_states> shape: {normed_hidden_states.shape}')
+        logger.debug(f'After input_layernorm_soph, <normed_hidden_states> shape: {normed_hidden_states.shape}')
 
         # Self Attention
         attn_output = self.self_attn(
@@ -552,15 +552,15 @@ class FlashLlamaLayer(nn.Module):
             mask,
             attn_output_buffer
         )
-        logger.info(f'After self_attn, <attn_output> shape: {attn_output.shape}')
+        logger.debug(f'After self_attn, <attn_output> shape: {attn_output.shape}')
 
         normed_attn_res_output, attn_res = self.post_attention_layernorm_soph(
             attn_output, res
         )
-        logger.info(f'After post_attention_layernorm_soph, <normed_attn_res_output> shape: {normed_attn_res_output.shape}')
+        logger.debug(f'After post_attention_layernorm_soph, <normed_attn_res_output> shape: {normed_attn_res_output.shape}')
 
         self.mlp_soph(normed_attn_res_output, mlp_output, cu_seqlen_prefill)
-        logger.info(f'After mlp_soph, <mlp_output> shape: {mlp_output.shape}')
+        logger.debug(f'After mlp_soph, <mlp_output> shape: {mlp_output.shape}')
 
         return mlp_output, attn_res
 

@@ -10,9 +10,9 @@ RANK = int(os.getenv("RANK", "0"))
 WORLD_SIZE = int(os.getenv("WORLD_SIZE", "1"))
 
 if os.getenv("OMPI_COMM_WORLD_RANK"):
-    RANK = os.getenv("OMPI_COMM_WORLD_RANK")
+    RANK = int(os.getenv("OMPI_COMM_WORLD_RANK"))
 if os.getenv("OMPI_COMM_WORLD_SIZE"):
-    WORLD_SIZE = os.getenv("OMPI_COMM_WORLD_SIZE")
+    WORLD_SIZE = int(os.getenv("OMPI_COMM_WORLD_SIZE"))
 
 # CUDA memory fraction
 MEMORY_FRACTION = float(os.getenv("CUDA_MEMORY_FRACTION", "1.0"))
