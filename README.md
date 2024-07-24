@@ -2,7 +2,7 @@
 
 本项目在[TGI v1.4.3版本](https://github.com/huggingface/text-generation-inference/releases/tag/v1.4.3)上支持 Llama2 使用 Sophon TPU SG2260进行推理。
 
-目前支持 Llama2 7B 单芯片推理
+目前支持 Llama2 7B/70B 单芯/多芯推理
 
 ## Release 地址
 

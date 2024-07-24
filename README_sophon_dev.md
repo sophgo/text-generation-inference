@@ -1,6 +1,6 @@
 # 在 TGI 开发环境中推理 Llama2
 
-目前支持 Llama2 7B 单芯片推理
+目前支持 Llama2 7B/70B 单芯/多芯推理
 
 ## Release 地址
 
@@ -105,6 +105,10 @@ source /usr/src/server/soph_envsetup.sh
 | TENSOR_DUMP         | 是否导出中间结果，结果会保存在/workspace/dumped_tensor目录 | OFF     |
 | SKIP_H2D            | 是否跳过Host to Device(直接在device创建empty tensor)       | OFF     |
 | KVCACHE_BLOCKS      | kvcache中block的数量(KVCACHE_BLOCKS*16即最大支持token数量) | 1024    |
+| BACKBONE_CMD_FORBID | backbone只生成指令不执行cmodel                              | OFF     |
+| TPUTRAIN_CORE_NUM   | 使用core数量                                                |        |
+| CMODEL_FAST_EXEC    | 使用onednn加速cmodel                                        |  OFF   |
+| OMP_NUM_THREADS     | omp线程数量                                                 |cpu thread |
 
 
 ### 导出中间结果并查看
@@ -127,4 +131,6 @@ tests/soph_test/test_whole_model.py 文件将打印一些中间层tensor相关�
 
 
 
+## 70b 推理
+> 建议设置 `OMP_NUM_THREADS=1`以防止线程过多时切换带来的开销
 
