@@ -14,6 +14,8 @@ TENSOR_DUMP_PATH = os.getenv("TENSOR_DUMP_PATH", "/workspace/dumped_tensors/")
 SKIP_H2D = os.getenv("SKIP_H2D", "OFF").upper() == "ON"
 USE_DUMMY_DATA = os.getenv("USE_DUMMY_DATA", "OFF").upper() == "ON"
 
+BACKBONE_CMD_FORBID = os.getenv("BACKBONE_CMD_FORBID", "OFF").upper() == "ON"
+
 from loguru import logger
 @staticmethod
 def torch_tensor_dump(tensor, name):

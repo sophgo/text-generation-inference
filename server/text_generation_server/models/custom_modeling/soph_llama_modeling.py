@@ -690,6 +690,10 @@ class FlashLlamaForCausalLM(torch.nn.Module):
         lm_head_indices: Optional[torch.Tensor] = None,
     ) -> torch.Tensor:
 
+        if soph_config.BACKBONE_CMD_FORBID:
+            torch_tpu.tpu.synchronize()
+            os.environ['FORBID_CMD_EXECUTE'] = '1'
+
         hidden_states = self.model(
             input_ids,
             position_ids,
@@ -705,4 +709,7 @@ class FlashLlamaForCausalLM(torch.nn.Module):
             hidden_states = hidden_states[lm_head_indices]
         logits = self.lm_head(hidden_states)
 
+        if soph_config.BACKBONE_CMD_FORBID:
+            torch_tpu.tpu.synchronize()
+            os.environ['FORBID_CMD_EXECUTE'] = '0'
         return logits, None
