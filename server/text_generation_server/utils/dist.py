@@ -101,13 +101,12 @@ def initialize_torch_distributed():
         return torch.distributed.group.WORLD, RANK, WORLD_SIZE
 
 def initialize_torch_distributed_sophon():
-    import sccl
     import torch_tpu
     os.environ['OMPI_COMM_WORLD_RANK'] = str(RANK)
     os.environ['OMPI_COMM_WORLD_SIZE'] = str(WORLD_SIZE)
 
     # assert WORLD_SIZE <= torch_tpu.tpu.device_count(), "Each process is one tpu"
-    options = sccl.ProcessGroupSCCLOptions()
+    options = torch_tpu.ProcessGroupSCCLOptions()
     # chip_map = get_chip_map()
     chip_map = [0,1,2,3,4,5,6,7]
     options.chip_map = chip_map
