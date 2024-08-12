@@ -647,7 +647,7 @@ class FlashLlamaModel(torch.nn.Module):
         mlp_output = torch.empty(hidden_states.shape, dtype = hidden_states.dtype, device = hidden_states.device)
         attn_output = torch.empty((hidden_states.shape[0], self.num_heads, self.head_size), dtype = hidden_states.dtype, device = hidden_states.device)
         for i, layer in enumerate(self.layers):
-            logger.info(f'Forwarding FlashLlamaLayer {i}...')
+            logger.debug(f'Forwarding FlashLlamaLayer {i}...')
             os.environ['LAYER_IDX'] = str(i)
             hidden_states, residual = layer(
                 hidden_states,
