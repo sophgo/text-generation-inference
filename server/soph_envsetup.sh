@@ -17,4 +17,4 @@ export TPU_KERNEL_MODULE_PATH=${TORCH_TPU_TOP}/lib/sg2260_cmodel_firmware.so
 # set a specific kernel_module
 # export TPUKERNEL_FIRMWARE_PATH=${TORCH_TPU_TOP}/lib/sg2260_kernel_module.so
 
-export CMODEL_GLOBAL_MEM_SIZE=68719476736
+export CMODEL_GLOBAL_MEM_SIZE=30719476736

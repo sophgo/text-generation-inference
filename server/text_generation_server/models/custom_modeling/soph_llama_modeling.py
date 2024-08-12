@@ -195,6 +195,10 @@ class SophLlamaAttention():
     def DecodeProcess(attention_out, q, k, v, k_cache, v_cache,
                       cos, sin, input_lengths, save_slots, fetch_slots, mask,
                       slots_size, mask_size, block_size, softmax_scale):
+        logger.debug(f'{os.getenv("TOKEN_IDX")=}, {os.getenv("LAYER_IDX")=}')
+        input_lengths = input_lengths.to(torch.int32)
+        save_slots = save_slots.to(torch.int32)
+        fetch_slots = fetch_slots.to(torch.int32)
         torch.ops.my_ops.llama_attention(attention_out, q, k, v, k_cache, v_cache,
                                          cos, sin, input_lengths, save_slots, fetch_slots, mask,
                                          slots_size, mask_size, block_size, softmax_scale, 3)
