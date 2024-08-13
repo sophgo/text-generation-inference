@@ -1,6 +1,8 @@
 import os
 import ctypes as ct
 
+SLOG_LEVEL = os.getenv("SLOG_LEVEL", 'INFO')
+
 USE_SOPHTPU = os.getenv("DEVICE", '').upper() != "GPU"
 KVCACHE_BLOCKS = int(os.getenv('KVCACHE_BLOCKS', '1024'))
 

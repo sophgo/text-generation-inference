@@ -83,11 +83,11 @@ def serve(
     soph_log_file = f'logs/sophlog_{os.getenv("RANK", "0")}.log'
     if os.path.exists(soph_log_file):
         os.remove(soph_log_file)
+    import soph_config
     logger.add(
         soph_log_file,
-        level='DEBUG',
+        level=soph_config.SLOG_LEVEL,
     )
-    import soph_config
     soph_cfgs = {item: getattr(soph_config, item) for item in dir(soph_config) if item.isupper()}
     logger.info(f'CFGs inf soph_config: {soph_cfgs}')
 
