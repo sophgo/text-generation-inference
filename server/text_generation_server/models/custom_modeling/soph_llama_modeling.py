@@ -89,6 +89,15 @@ class SophLlamaRMSNorm(nn.Module):
             hidden_states += residual
         residual = hidden_states
 
+        # fp32 tpu
+        ori_dtype = hidden_states.dtype
+        hidden_states_fp32 = hidden_states.to(torch.float32)
+        weight_fp32 = self.weight.to(torch.float32)
+        output_fp32 = torch.empty_like(hidden_states_fp32)
+        torch.ops.my_ops.rmsnorm_forward(hidden_states_fp32, weight_fp32, None, output_fp32, hidden_states_fp32.dim()-1, self.variance_epsilon)
+        return output_fp32.to(ori_dtype), residual
+
+        # origin cpu
         # RMSNorm will be computed on CPU due to precission problem
         # TODO fix precission problem of RMSNorm
         device = hidden_states.device
@@ -195,10 +204,6 @@ class SophLlamaAttention():
     def DecodeProcess(attention_out, q, k, v, k_cache, v_cache,
                       cos, sin, input_lengths, save_slots, fetch_slots, mask,
                       slots_size, mask_size, block_size, softmax_scale):
-        logger.debug(f'{os.getenv("TOKEN_IDX")=}, {os.getenv("LAYER_IDX")=}')
-        input_lengths = input_lengths.to(torch.int32)
-        save_slots = save_slots.to(torch.int32)
-        fetch_slots = fetch_slots.to(torch.int32)
         torch.ops.my_ops.llama_attention(attention_out, q, k, v, k_cache, v_cache,
                                          cos, sin, input_lengths, save_slots, fetch_slots, mask,
                                          slots_size, mask_size, block_size, softmax_scale, 3)
@@ -374,9 +379,8 @@ class FlashLlamaAttention(torch.nn.Module):
         block_size = kv_cache[1].shape[1]
         if cu_seqlen_prefill is not None:
             # prefill
-            save_slots = block_tables * block_size
+            save_slots = block_tables
             fetch_slots = None
-            logger.debug(f'<save_slots> shape: {save_slots.shape}, value: {save_slots.cpu()}')
             SophLlamaAttention.PrefillProcess(attn_output, query, key, value, kv_cache[0], kv_cache[1],
                                               cos, sin, input_lengths, save_slots, fetch_slots, mask,
                                               block_tables.size(1), max_s, block_size, self.softmax_scale)
@@ -384,9 +388,7 @@ class FlashLlamaAttention(torch.nn.Module):
         else :
             # decode
             save_slots = slots.unsqueeze(1)
-            fetch_slots = block_tables * block_size
-            logger.debug(f'<save_slots> shape: {save_slots.shape}, value: {save_slots.cpu()}')
-            logger.debug(f'<fetch_slots> shape: {fetch_slots.shape}, value: {fetch_slots.cpu()}')
+            fetch_slots = block_tables
             SophLlamaAttention.DecodeProcess(attn_output, query, key, value, kv_cache[0], kv_cache[1],
                                              cos, sin, input_lengths, save_slots, fetch_slots, mask,
                                              block_tables.size(1), max_s, block_size, self.softmax_scale)
@@ -538,7 +540,6 @@ class FlashLlamaLayer(nn.Module):
         mlp_output
     ):
         logger.debug(f'Enter FlashLlamaLayer...')
-        logger.debug(f'<slots> shape: {slots.shape}, value: {slots.cpu()}')
         normed_hidden_states, res = self.input_layernorm_soph(hidden_states, residual)
         logger.debug(f'After input_layernorm_soph, <normed_hidden_states> shape: {normed_hidden_states.shape}')
 
