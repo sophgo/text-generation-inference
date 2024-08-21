@@ -17,7 +17,8 @@ ENV HUGGINGFACE_HUB_CACHE=/data \
 #     DEBUG_HIDDEN_LAYERS=1 \
 #     CMODEL_FAST_EXEC=1
 
-ENV CMODEL_FAST_EXEC=1
+# TODO rmsnorm onednn bug
+# ENV CMODEL_FAST_EXEC=1
 
 ENV LD_LIBRARY_PATH=/opt/lib:/opt/tpuv7/tpuv7-current/:$LD_LIBRARY_PATH
 
