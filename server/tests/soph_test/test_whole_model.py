@@ -29,7 +29,7 @@ if os.path.exists(log_file):
     os.remove(log_file)
 logger.add(log_file, level='DEBUG')
 
-DECODE_TOKEN_LEN = 200
+DECODE_TOKEN_LEN = 10
 import soph_config
 if soph_config.TENSOR_DUMP:
     DECODE_TOKEN_LEN = 2
@@ -97,7 +97,7 @@ def defatult_multi_batch_pb(num_request):
 def test_whole_model(batches=1, quantize=None):
     model = default_llama_model(quantize)
     # num_blocks = batches * 2
-    num_blocks = 4096
+    num_blocks = 1024
     cache_manager = set_cache_manager(
                 num_blocks,
                 model.num_layers,

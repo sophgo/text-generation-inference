@@ -89,32 +89,33 @@ class SophLlamaRMSNorm(nn.Module):
             hidden_states += residual
         residual = hidden_states
 
-        # fp32 tpu
-        ori_dtype = hidden_states.dtype
-        hidden_states_fp32 = hidden_states.to(torch.float32)
-        weight_fp32 = self.weight.to(torch.float32)
-        output_fp32 = torch.empty_like(hidden_states_fp32)
-        torch.ops.my_ops.rmsnorm_forward(hidden_states_fp32, weight_fp32, None, output_fp32, hidden_states_fp32.dim()-1, self.variance_epsilon)
-        return output_fp32.to(ori_dtype), residual
+        # # fp32 tpu
+        # ori_dtype = hidden_states.dtype
+        # hidden_states_fp32 = hidden_states.to(torch.float32)
+        # weight_fp32 = self.weight.to(torch.float32)
+        # output_fp32 = torch.empty_like(hidden_states_fp32)
+        # torch.ops.my_ops.rmsnorm_forward(hidden_states_fp32, weight_fp32, None, output_fp32, hidden_states_fp32.dim()-1, self.variance_epsilon)
+        # return output_fp32.to(ori_dtype), residual
 
-        # origin cpu
-        # RMSNorm will be computed on CPU due to precission problem
-        # TODO fix precission problem of RMSNorm
-        device = hidden_states.device
-        hidden_states = hidden_states.cpu()
-        hidden_states = hidden_states.to(torch.float32)
-        variance = hidden_states.pow(2).mean(-1, keepdim=True)
-        hidden_states = hidden_states * torch.rsqrt(
-            variance + self.variance_epsilon
-        )
-        # convert into half-precision if necessary
-        if self.weight.dtype in [torch.float16, torch.bfloat16]:
-            hidden_states = hidden_states.to(self.weight.dtype)
-        output = self.weight.cpu() * hidden_states
-        return output.to(device), residual
-        # output = torch.empty(hidden_states.shape, dtype = hidden_states.dtype, device = hidden_states.device)
-        # torch.ops.my_ops.rmsnorm_forward(hidden_states, self.weight, None, output, hidden_states.dim()-1, self.variance_epsilon)
-        # return output, residual
+        # # origin cpu
+        # # RMSNorm will be computed on CPU due to precission problem
+        # # TODO fix precission problem of RMSNorm
+        # device = hidden_states.device
+        # hidden_states = hidden_states.cpu()
+        # hidden_states = hidden_states.to(torch.float32)
+        # variance = hidden_states.pow(2).mean(-1, keepdim=True)
+        # hidden_states = hidden_states * torch.rsqrt(
+        #     variance + self.variance_epsilon
+        # )
+        # # convert into half-precision if necessary
+        # if self.weight.dtype in [torch.float16, torch.bfloat16]:
+        #     hidden_states = hidden_states.to(self.weight.dtype)
+        # output = self.weight.cpu() * hidden_states
+        # return output.to(device), residual
+
+        output = torch.empty_like(hidden_states)
+        torch.ops.my_ops.rmsnorm_forward(hidden_states, self.weight, None, output, hidden_states.dim()-1, self.variance_epsilon)
+        return output, residual
 
 
 class SophLlamaAttention():
