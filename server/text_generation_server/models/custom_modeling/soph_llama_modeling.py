@@ -534,16 +534,17 @@ class FlashLlamaLayer(nn.Module):
         input_lengths,
         max_s,
         mask,
-        attn_output_buffer,
-        mlp_output
+        attn_buffer,
+        mlp_buffer,
+        rms_buffer
     ):
-        logger.debug(f'Enter FlashLlamaLayer...')
-        normed_hidden_states, res = self.input_layernorm_soph(hidden_states, residual)
-        logger.debug(f'After input_layernorm_soph, <normed_hidden_states> shape: {normed_hidden_states.shape}')
+        # logger.debug(f'Enter FlashLlamaLayer...')
+        res = self.input_layernorm_soph(rms_buffer, hidden_states, residual)
+        # logger.debug(f'After input_layernorm_soph, <normed_hidden_states> shape: {normed_hidden_states.shape}')
 
         # Self Attention
         attn_output = self.self_attn(
-            normed_hidden_states,
+            rms_buffer,
             cos,
             sin,
             cu_seqlen_prefill,
@@ -553,19 +554,19 @@ class FlashLlamaLayer(nn.Module):
             input_lengths,
             max_s,
             mask,
-            attn_output_buffer
+            attn_buffer
         )
-        logger.debug(f'After self_attn, <attn_output> shape: {attn_output.shape}')
+        # logger.debug(f'After self_attn, <attn_output> shape: {attn_output.shape}')
 
-        normed_attn_res_output, attn_res = self.post_attention_layernorm_soph(
-            attn_output, res
+        attn_res = self.post_attention_layernorm_soph(
+            rms_buffer, attn_output, res
         )
-        logger.debug(f'After post_attention_layernorm_soph, <normed_attn_res_output> shape: {normed_attn_res_output.shape}')
+        # logger.debug(f'After post_attention_layernorm_soph, <normed_attn_res_output> shape: {normed_attn_res_output.shape}')
 
-        self.mlp_soph(normed_attn_res_output, mlp_output, cu_seqlen_prefill)
-        logger.debug(f'After mlp_soph, <mlp_output> shape: {mlp_output.shape}')
+        self.mlp_soph(rms_buffer, mlp_buffer, cu_seqlen_prefill)
+        # logger.debug(f'After mlp_soph, <mlp_buffer> shape: {mlp_buffer.shape}')
 
-        return mlp_output, attn_res
+        return mlp_buffer, attn_res
 
 class SophTensorEmbedding(nn.Module):
     def __init__(self, prefix: str, weights):
@@ -625,28 +626,32 @@ class FlashLlamaModel(torch.nn.Module):
         input_lengths: torch.Tensor,
         max_s: int,
     ) -> torch.Tensor:
-        if input_ids.dtype == torch.int64:
-            input_ids = input_ids.type(torch.int32)
-        hidden_states = self.embed_tokens(input_ids)
+        default_device = input_ids.device
+        default_dtype = self.embed_tokens.weight.dtype
+        residual = None
+        mlp_buffer = torch.empty((input_ids[0], self.num_heads*self.head_size), dtype=default_dtype, device=default_device)
+        attn_buffer = torch.empty((input_ids.shape[0], self.num_heads, self.head_size), dtype=default_dtype, device=default_device)
+        rms_buffer = torch.empty_like(mlp_buffer)
 
         # Get rotary cos and sin for this forward
         # Avoid to index in each layer
         cos, sin = self.rotary_emb.get_cos_sin(
-            position_ids, max_s, hidden_states.dtype
+            position_ids, max_s, default_dtype
         )
-        cos = cos.repeat(1, 1, 2).to(input_ids.device)
-        sin = sin.repeat(1, 1, 2).to(input_ids.device)
+        cos = cos.repeat(1, 1, 2).to(default_device)
+        sin = sin.repeat(1, 1, 2).to(default_device)
 
         # mask
         mask = None
         if cu_seqlen_prefill is not None:
-            mask = torch.triu(torch.full((max_s, max_s), float('-inf'), dtype=torch.float16), diagonal=1).to(hidden_states.device)
+            mask = torch.triu(torch.full((max_s, max_s), float('-inf'), dtype=default_dtype), diagonal=1).to(default_device)
 
-        residual = None
-        mlp_output = torch.empty(hidden_states.shape, dtype = hidden_states.dtype, device = hidden_states.device)
-        attn_output = torch.empty((hidden_states.shape[0], self.num_heads, self.head_size), dtype = hidden_states.dtype, device = hidden_states.device)
+        if input_ids.dtype == torch.int64:
+            input_ids = input_ids.type(torch.int32)
+        hidden_states = self.embed_tokens(input_ids)
+
         for i, layer in enumerate(self.layers):
-            logger.debug(f'Forwarding FlashLlamaLayer {i}...')
+            # logger.debug(f'Forwarding FlashLlamaLayer {i}...')
             os.environ['LAYER_IDX'] = str(i)
             hidden_states, residual = layer(
                 hidden_states,
@@ -660,8 +665,9 @@ class FlashLlamaModel(torch.nn.Module):
                 input_lengths,
                 max_s,
                 mask,
-                attn_output,
-                mlp_output,
+                mlp_buffer,
+                attn_buffer,
+                rms_buffer,
             )
 
         hidden_states_norm, _ = self.norm_soph(hidden_states, residual)
