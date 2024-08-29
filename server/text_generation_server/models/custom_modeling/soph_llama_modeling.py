@@ -84,7 +84,7 @@ class SophLlamaRMSNorm(nn.Module):
         self.weight = nn.Parameter(weight)
         self.variance_epsilon = eps
 
-    def forward(self, hidden_states, residual=None):
+    def forward(self, output, hidden_states, residual=None):
         if residual is not None:
             hidden_states += residual
         residual = hidden_states
@@ -113,9 +113,8 @@ class SophLlamaRMSNorm(nn.Module):
         # output = self.weight.cpu() * hidden_states
         # return output.to(device), residual
 
-        output = torch.empty_like(hidden_states)
         torch.ops.my_ops.rmsnorm_forward(hidden_states, self.weight, None, output, hidden_states.dim()-1, self.variance_epsilon)
-        return output, residual
+        return residual
 
 
 class SophLlamaAttention():
@@ -629,7 +628,7 @@ class FlashLlamaModel(torch.nn.Module):
         default_device = input_ids.device
         default_dtype = self.embed_tokens.weight.dtype
         residual = None
-        mlp_buffer = torch.empty((input_ids[0], self.num_heads*self.head_size), dtype=default_dtype, device=default_device)
+        mlp_buffer = torch.empty((input_ids.shape[0], self.num_heads*self.head_size), dtype=default_dtype, device=default_device)
         attn_buffer = torch.empty((input_ids.shape[0], self.num_heads, self.head_size), dtype=default_dtype, device=default_device)
         rms_buffer = torch.empty_like(mlp_buffer)
 
@@ -665,14 +664,14 @@ class FlashLlamaModel(torch.nn.Module):
                 input_lengths,
                 max_s,
                 mask,
-                mlp_buffer,
                 attn_buffer,
+                mlp_buffer,
                 rms_buffer,
             )
 
-        hidden_states_norm, _ = self.norm_soph(hidden_states, residual)
+        self.norm_soph(rms_buffer, hidden_states, residual)
 
-        return hidden_states_norm
+        return rms_buffer
 
 
 class FlashLlamaForCausalLM(torch.nn.Module):
