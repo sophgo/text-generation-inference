@@ -320,24 +320,20 @@ class FlashLlamaAttention(torch.nn.Module):
         return tensor
 
     def reorder_zeros(self, tensor):
-        bits = 4
         tensor = tensor.view(dtype=torch.uint8)
 
-        # split dim1 and convert to in8
-        row = 0
-        qzeros = torch.zeros((tensor.shape[0]//2, tensor.shape[1]*2), dtype=torch.uint8)
-        while row < qzeros.shape[0]:
-            column = 0
-            while column < qzeros.shape[1]:
-                for i in range(row*2, row*2+2):
-                    if (column%2 == 0):
-                        qzeros[row,column] |= (tensor[i,column//2] & 0x0f)<<(bits*(i-row*2))
-                    else:
-                        qzeros[row,column] |= (tensor[i,column//2] & 0xf0)>>(bits)<<(bits*(i-row*2))
-                column+=1
-            row+=1
-        qzeros = qzeros.t()
-        return qzeros
+        # Reshape and permute
+        tensor = tensor.reshape(tensor.shape[0] // 2, 2, -1)
+        tensor = tensor.permute(1, 0, 2)
+
+        # Create output tensor
+        qzeros = torch.zeros((tensor.shape[1], tensor.shape[2] * 2), dtype=torch.uint8)
+
+        # Vectorized operations
+        qzeros[:, ::2] = (tensor[0] & 0x0f) | ((tensor[1] & 0x0f) << 4)
+        qzeros[:, 1::2] = (tensor[0] & 0xf0) >> 4 | (tensor[1] & 0xf0)
+
+        return qzeros.t().contiguous()
 
     def forward(
         self,
@@ -447,43 +443,40 @@ class SophLlamaMLP(nn.Module):
         tensor = tensor.t().contiguous()
         return tensor
     def reorder_qzeros_up_gate(self,tensor):
-        bits = 4
         tensor = tensor.view(dtype=torch.uint8)
-        # split dim1 and convert to in8
-        row = 0
-        qzeros = torch.zeros((tensor.shape[0]//2, tensor.shape[1]*2), dtype=torch.uint8)
-        while row < qzeros.shape[0]:
-            column = 0
-            while column < qzeros.shape[1]:
-                for i in range(row*2, row*2+2):
-                    if (column%2 == 0):
-                        qzeros[row,column] |= (tensor[i,column//2] & 0x0f)<<(bits*(i-row*2))
-                    else:
-                        qzeros[row,column] |= (tensor[i,column//2] & 0xf0)>>(bits)<<(bits*(i-row*2))
-                column+=1
-            row+=1
-        qzeros = qzeros.t()
-        return qzeros
+
+        # Reshape and permute
+        tensor = tensor.reshape(tensor.shape[0] // 2, 2, -1)
+        tensor = tensor.permute(1, 0, 2)
+
+        # Create output tensor
+        qzeros = torch.zeros((tensor.shape[1], tensor.shape[2] * 2), dtype=torch.uint8)
+
+        # Vectorized operations
+        qzeros[:, ::2] = (tensor[0] & 0x0f) | ((tensor[1] & 0x0f) << 4)
+        qzeros[:, 1::2] = (tensor[0] & 0xf0) >> 4 | (tensor[1] & 0xf0)
+
+        return qzeros.t().contiguous()
+
     def reorder_scales_down(self,tensor):
         tensor = tensor.contiguous()
         return tensor
     def reorder_qzeros_down(self,tensor):
-        bits = 4
         tensor = tensor.view(dtype=torch.uint8)
-        # split dim1 and convert to in8
-        row = 0
-        qzeros = torch.zeros((tensor.shape[0]//2, tensor.shape[1]*2), dtype=torch.uint8)
-        while row < qzeros.shape[0]:
-            column = 0
-            while column < qzeros.shape[1]:
-                for i in range(row*2, row*2+2):
-                    if (column%2 == 0):
-                        qzeros[row,column] |= (tensor[i,column//2] & 0x0f)<<(bits*(i-row*2))
-                    else:
-                        qzeros[row,column] |= (tensor[i,column//2] & 0xf0)>>(bits)<<(bits*(i-row*2))
-                column+=1
-            row+=1
-        return qzeros
+
+        # Reshape and permute
+        tensor = tensor.reshape(tensor.shape[0] // 2, 2, -1)
+        tensor = tensor.permute(1, 0, 2)
+
+        # Create output tensor
+        qzeros = torch.zeros((tensor.shape[1], tensor.shape[2] * 2), dtype=torch.uint8)
+
+        # Vectorized operations
+        qzeros[:, ::2] = (tensor[0] & 0x0f) | ((tensor[1] & 0x0f) << 4)
+        qzeros[:, 1::2] = (tensor[0] & 0xf0) >> 4 | (tensor[1] & 0xf0)
+
+        return qzeros.contiguous()
+
     def forward(self, x, output, cu_seqlen_prefill):
 
         if (self.quantized and cu_seqlen_prefill is None):

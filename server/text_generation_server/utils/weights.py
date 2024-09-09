@@ -446,3 +446,5 @@ def _blocks_to_block_sizes(total_size: int, blocks: Union[int, List[int]]) -> Li
         assert total_size % blocks == 0, f"Prepacked is not divisible by {blocks}"
         single_size = total_size // blocks
         return [single_size] * blocks
+
+        return dequant_weight.contiguous()
