@@ -146,18 +146,20 @@ def reorder_mm_zeros(tensor):
 
     return qzeros.t().contiguous()
 
-def reorder_mm_scale(scales, qzeros):
-    scales = scales.t().contiguous().view(dtype=torch.uint8)
-    qzeros = reorder_mm_zeros(qzeros)
-    tensor = torch.cat((scales, qzeros), axis=-1).contiguous()
+def reorder_mm_scale(tensor, dtype=torch.float16):
+    tensor = tensor.t().to(dtype).contiguous().view(dtype=torch.uint8)
+    return tensor
+
+def reorder_mm_bias(tensor, dtype=torch.float16):
+    tensor = tensor.to(dtype).t().contiguous()
     return tensor
 
 def reorder_mlp_qweight(tensor):
     tensor = tensor.t().contiguous().view(dtype=torch.uint8)
     return tensor
 
-def reorder_mlp_scales_up_gate(tensor):
-    tensor = tensor.t().contiguous()
+def reorder_mlp_scales_up_gate(tensor, dtype=torch.float16):
+    tensor = tensor.to(dtype).t().contiguous()
     return tensor
 
 def reorder_mlp_qzeros_up_gate(tensor):
@@ -177,8 +179,8 @@ def reorder_mlp_qzeros_up_gate(tensor):
 
     return qzeros.t().contiguous()
 
-def reorder_mlp_scales_down(tensor):
-    tensor = tensor.contiguous()
+def reorder_mlp_scales_down(tensor, dtype=torch.float16):
+    tensor = tensor.to(dtype).contiguous()
     return tensor
 
 def reorder_mlp_qzeros_down(tensor):
@@ -198,7 +200,7 @@ def reorder_mlp_qzeros_down(tensor):
 
     return qzeros.contiguous()
 
-def llama_w4a16_reorder(src_weight_file, dst_weight_file):
+def llama_w4a16_reorder(src_weight_file, dst_weight_file, dtype):
     from safetensors import safe_open
     from safetensors.torch import save_file
     import re
@@ -209,9 +211,11 @@ def llama_w4a16_reorder(src_weight_file, dst_weight_file):
             if re.match('.*\.self_attn.*\.qweight$', t_name):
                 tensor = reorder_mm_weight(tensor)
             elif re.match('.*\.self_attn.*\.scales$', t_name):
-                qzeros_name = t_name.replace('scales', 'qzeros')
-                qzeros_tensor = f.get_tensor(qzeros_name)
-                tensor = reorder_mm_scale(tensor, qzeros_tensor)
+                tensor = reorder_mm_scale(tensor, dtype)
+            elif re.match('.*\.self_attn.*\.qzeros$', t_name):
+                tensor = reorder_mm_zeros(tensor)
+            elif re.match('.*\.self_attn.*\.bias$', t_name):
+                tensor = reorder_mm_bias(tensor, dtype)
             elif re.match('.*\.mlp.*\.qweight$', t_name):
                 tensor = reorder_mlp_qweight(tensor)
             elif re.match('.*\.mlp\.(up|gate)_proj\.qzeros$', t_name):
@@ -219,34 +223,38 @@ def llama_w4a16_reorder(src_weight_file, dst_weight_file):
             elif re.match('.*\.mlp\.down_proj\.qzeros$', t_name):
                 tensor = reorder_mlp_qzeros_down(tensor)
             elif re.match('.*\.mlp\.(up|gate)_proj\.scales$', t_name):
-                tensor = reorder_mlp_scales_up_gate(tensor)
+                tensor = reorder_mlp_scales_up_gate(tensor, dtype)
             elif re.match('.*\.mlp\.down_proj\.scales$', t_name):
-                tensor = reorder_mlp_scales_down(tensor)
+                tensor = reorder_mlp_scales_down(tensor, dtype)
+            if tensor.dtype not in (torch.uint8, torch.int32) and tensor.dtype!= dtype:
+                tensor = tensor.to(dtype)
             new_tensors[t_name] = tensor
     save_file(new_tensors, dst_weight_file)
 
-def llama_w4a16_dequant(src_weight_file, dst_weight_file, bits, groupsize):
+def llama_w4a16_dequant(src_weight_file, dst_weight_file, bits, groupsize, dtype):
     from safetensors import safe_open
     from safetensors.torch import save_file
     import re
     new_tensors = {}
     with safe_open(src_weight_file, framework="pt", device="cpu") as f:
         for t_name in f.keys():
-            matched = re.match('(.*(self_attn|mlp)\..*_proj).*', t_name)
+            matched = re.match('(.*(self_attn|mlp)\..*_proj).qweight.*', t_name)
             if matched:
                 prefix = matched.group(1)
                 print(prefix)
                 qweight = f.get_tensor(f'{prefix}.qweight')
                 qzeros = f.get_tensor(f'{prefix}.qzeros')
                 scales = f.get_tensor(f'{prefix}.scales')
+                bias = f.get_tensor(f'{prefix}.bias').contiguous()
                 tensor = dequant(qweight, qzeros, scales, bits, groupsize)
                 if 'self_attn' in t_name:
                     tensor = tensor.T.contiguous()
-                new_tensors[f'{prefix}.weight'] = tensor
+                new_tensors[f'{prefix}.weight'] = tensor.to(dtype)
+                new_tensors[f'{prefix}.bias'] = bias.to(dtype)
     save_file(new_tensors, dst_weight_file)
 
 
-def weight_reorder(model_id, quantize):
+def weight_reorder(model_id, quantize, dtype):
     from loguru import logger
     import os
 
@@ -260,12 +268,13 @@ def weight_reorder(model_id, quantize):
                     llama_w4a16_reorder(
                         os.path.join(model_id, filename),
                         os.path.join(reorder_path, filename),
+                        dtype
                     )
         logger.warning(f"Weight reorder success.")
     return reorder_path
 
 
-def weight_dequant(model_id, quantize):
+def weight_dequant(model_id, quantize, dtype):
     from loguru import logger
     from text_generation_server.utils.quantization import _get_quantizer_config
     import os
@@ -283,7 +292,8 @@ def weight_dequant(model_id, quantize):
                         os.path.join(model_id, filename),
                         os.path.join(dequant_path, filename),
                         quant_config.bits,
-                        quant_config.groupsize
+                        quant_config.groupsize,
+                        dtype
                     )
         logger.warning(f"Weight dequant success.")
     return dequant_path

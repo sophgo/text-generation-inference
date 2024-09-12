@@ -170,6 +170,11 @@ def load_attention(config, prefix: str, weights, layer_id):
             scales = torch.cat(
                 [weights.get_sharded(f"{prefix}.{p}.scales", dim=0, to_dtype=False) for p in prefixes], dim=0
             )
+            qzeros = torch.cat(
+                [weights.get_sharded(f"{prefix}.{p}.qzeros", dim=0, to_dtype=False) for p in prefixes], dim=0
+            )
+            scales = torch.cat((scales, qzeros), axis=-1).contiguous()
+
             weight = GPTQWeight(
                 qweight=qweight,
                 qzeros=None,
@@ -207,9 +212,10 @@ def load_attention(config, prefix: str, weights, layer_id):
 def load_oproj(config, prefix: str, weights, layer_id):
     if isinstance(weights.weights_loader, GPTQWeightsLoader):
         bias = getattr(config, "attention_bias", False)
-        qweight = weights.get_sharded(f"{prefix}.o_proj.qweight", dim=0, to_dtype=False)
-        qzeros = weights.get_tensor(f"{prefix}.o_proj.qzeros", to_dtype=False)
-        scales = weights.get_tensor(f"{prefix}.o_proj.scales", to_dtype=False)
+        qweight = weights.get_sharded(f"{prefix}.o_proj.qweight", dim=1, to_dtype=False)
+        scales = weights.get_sharded(f"{prefix}.o_proj.scales", dim=1, to_dtype=False)
+        qzeros = weights.get_sharded(f"{prefix}.o_proj.qzeros", dim=1, to_dtype=False)
+        scales = torch.cat((scales, qzeros), axis=-1).contiguous()
 
         if bias and weights.process_group.rank() == 0:
             bias = weights.get_tensor(f"{prefix}.bias", to_dtype=False)
@@ -217,7 +223,7 @@ def load_oproj(config, prefix: str, weights, layer_id):
             bias = None
         weight = GPTQWeight(
             qweight=qweight,
-            qzeros=qzeros,
+            qzeros=None,
             scales=scales,
             g_idx=None,
             bits=weights.weights_loader.bits,
@@ -361,19 +367,19 @@ class SophLlamaMLP(nn.Module):
             self.bits = weights.weights_loader.bits
             self.groupsize = weights.weights_loader.groupsize
             #prefill
-            self.up_weight = dequant_weights.get_sharded(f"{prefix}.up_proj.weight", dim=0, to_dtype=False)
-            self.gate_weight = dequant_weights.get_sharded(f"{prefix}.gate_proj.weight", dim=0, to_dtype=False)
-            self.down_weight = dequant_weights.get_sharded(f"{prefix}.down_proj.weight", dim=1, to_dtype=False)
+            self.up_weight = dequant_weights.get_sharded(f"{prefix}.up_proj.weight", dim=1, to_dtype=False)
+            self.gate_weight = dequant_weights.get_sharded(f"{prefix}.gate_proj.weight", dim=1, to_dtype=False)
+            self.down_weight = dequant_weights.get_sharded(f"{prefix}.down_proj.weight", dim=0, to_dtype=False)
             #decode
-            self.up_qweight = weights.get_sharded(f"{prefix}.up_proj.qweight",dim = 1, to_dtype=False)
-            self.up_qzeros = weights.get_sharded(f"{prefix}.up_proj.qzeros",dim = 1, to_dtype=False)
-            self.up_scales = weights.get_sharded(f"{prefix}.up_proj.scales",dim = 1, to_dtype=False)
-            self.gate_qweight = weights.get_sharded(f"{prefix}.gate_proj.qweight",dim = 1, to_dtype=False)
-            self.gate_qzeros = weights.get_sharded(f"{prefix}.gate_proj.qzeros",dim = 1, to_dtype=False)
-            self.gate_scales = weights.get_sharded(f"{prefix}.gate_proj.scales",dim = 1, to_dtype=False)
-            self.down_qweight = weights.get_sharded(f"{prefix}.down_proj.qweight",dim = 0, to_dtype=False)
-            self.down_qzeros = weights.get_sharded(f"{prefix}.down_proj.qzeros",dim = 1, to_dtype=False)
-            self.down_scales = weights.get_sharded(f"{prefix}.down_proj.scales",dim = 1, to_dtype=False)
+            self.up_qweight = weights.get_sharded(f"{prefix}.up_proj.qweight",dim = 0, to_dtype=False)
+            self.up_qzeros = weights.get_sharded(f"{prefix}.up_proj.qzeros",dim = 0, to_dtype=False)
+            self.up_scales = weights.get_sharded(f"{prefix}.up_proj.scales",dim = 0, to_dtype=False)
+            self.gate_qweight = weights.get_sharded(f"{prefix}.gate_proj.qweight",dim = 0, to_dtype=False)
+            self.gate_qzeros = weights.get_sharded(f"{prefix}.gate_proj.qzeros",dim = 0, to_dtype=False)
+            self.gate_scales = weights.get_sharded(f"{prefix}.gate_proj.scales",dim = 0, to_dtype=False)
+            self.down_qweight = weights.get_sharded(f"{prefix}.down_proj.qweight",dim = 1, to_dtype=False)
+            self.down_qzeros = weights.get_sharded(f"{prefix}.down_proj.qzeros",dim = 0, to_dtype=False)
+            self.down_scales = weights.get_sharded(f"{prefix}.down_proj.scales",dim = 0, to_dtype=False)
         else:
             self.up_weight = weights.get_sharded(f"{prefix}.up_proj.weight", dim=0, to_device=False).transpose(0,1).contiguous().to('tpu')
             self.gate_weight = weights.get_sharded(f"{prefix}.gate_proj.weight", dim=0, to_device=False).transpose(0,1).contiguous().to('tpu')
@@ -636,7 +642,7 @@ class FlashLlamaForCausalLM(torch.nn.Module):
             dequant_weights = Weights(
                 dequant_files,
                 weights.device,
-                torch.float16,
+                weights.dtype,
                 process_group=weights.process_group,
                 aliases=weights.aliases,
                 weights_loader=dequant_weights_loader,

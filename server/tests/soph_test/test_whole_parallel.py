@@ -29,11 +29,36 @@ logger.add(log_file, level=soph_config.SLOG_LEVEL)
 DECODE_TOKEN_LEN = soph_config.DECODE_TOKEN_LEN
 
 
-def default_llama_model(quantize):
-    if quantize == "gptq":
-        model_id = "/data/Llama-2-7b-Chat-GPTQ"
-    else:
-        model_id = "/data/Llama-2-70b-chat-hf"
+def default_llama_model(model, quantize):
+    model_configs = {
+        "llama": {
+            "gptq": {
+                "model_id": "/data/Llama-2-70B-Chat-GPTQ",
+                "dtype": "float16"
+            },
+            "default": {
+                "model_id": "/data/Llama-2-70b-chat-hf",
+                "dtype": "float16"
+            }
+        },
+        "qwen": {
+            "gptq": {
+                "model_id": "/data/Qwen2-72B-Instruct-GPTQ-Int4",
+                "dtype": "bfloat16"
+            },
+            "default": {
+                "model_id": "/data/Qwen2-72B-Instruct",
+                "dtype": "bfloat16"
+            }
+        }
+    }
+    model_info = model_configs.get(model, {}).get(quantize, model_configs.get(model, {}).get("default"))
+
+    if model_info is None:
+        raise ValueError(f"Unsupported model or quantization: {model}, {quantize}")
+
+    model_id = model_info["model_id"]
+    dtype = model_info["dtype"]
 
     model = get_model(
         model_id=model_id,
@@ -42,7 +67,7 @@ def default_llama_model(quantize):
         sharded=False,
         quantize=None,
         speculate=None,
-        dtype="float16",
+        dtype=dtype,
         trust_remote_code=False,
         max_input_tokens=512,
     )
@@ -69,10 +94,10 @@ def default_pb_stop_parameters(max_new_tokens=100):
 
 def defatult_multi_batch_pb(num_request):
     questions = [
-        "What is Deep Learning?",
-        "What is TPU?",
-        "Consider a scenario where an autonomous vehicle must make an ethical decision between two unavoidable outcomes: saving the passengers inside the vehicle or protecting pedestrians. Discuss how a large language model (LLM) could be integrated into the vehicle's decision-making system to assist with ethical considerations. What are the potential benefits and limitations of relying on an LLM for such critical decisions?",
-    ]
+        "What is Deep Learning?"
+        # "What is TPU?",
+        # "Consider a scenario where an autonomous vehicle must make an ethical decision between two unavoidable outcomes: saving the passengers inside the vehicle or protecting pedestrians. Discuss how a large language model (LLM) could be integrated into the vehicle's decision-making system to assist with ethical considerations. What are the potential benefits and limitations of relying on an LLM for such critical decisions?",
+    ]*num_request
     requests = []
     for i in range(num_request):
         requests.append(
@@ -92,8 +117,9 @@ def defatult_multi_batch_pb(num_request):
     return batch_pb
 
 
-def test_whole_model(batches=1, quantize=None):
-    model = default_llama_model(quantize)
+def test_whole_model(batches=1, model_id="llama", quantize=None):
+    logger.info(f"Model id: {model_id}, Quantize: {quantize}, Batch: {batches}")
+    model = default_llama_model(model_id, quantize)
     num_blocks = 1024
     cache_manager = model.init_kv_cache(
         num_blocks,
@@ -129,5 +155,6 @@ def test_whole_model(batches=1, quantize=None):
 
 
 if __name__ == "__main__":
-    test_whole_model(1)
-    # test_whole_model(1, quantize='gptq')#test w4a16
+    test_whole_model(batches=1)# testllama 70b fp16
+    # test_whole_model(batches=1, model_id="qwen")# test qwen 72b bf16
+    # test_whole_model(batches=16, model_id="qwen", quantize='gptq')# test qwen 72b w4a16

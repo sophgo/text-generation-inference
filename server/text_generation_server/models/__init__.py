@@ -192,6 +192,9 @@ if SYSTEM == 'sophtpu':
     from text_generation_server.models.custom_modeling.soph_llama_modeling import (
         FlashLlamaForCausalLM,
     )
+    from text_generation_server.models.custom_modeling.soph_qwen2_modeling import (
+        Qwen2ForCausalLM,
+    )
 
 if FLASH_ATTENTION:
     __all__.append(FlashCausalLM)
@@ -656,8 +659,8 @@ def get_model(
         )
     
     if SYSTEM == 'sophtpu' and quantize:
-        reorder_id = weight_reorder(model_id, quantize)
-        dequant_id = weight_dequant(model_id, quantize)
+        reorder_id = weight_reorder(model_id, quantize, dtype)
+        dequant_id = weight_dequant(model_id, quantize, dtype)
         logger.error(f'{dequant_id=}, {reorder_id=}')
         if reorder_id:
             model_id = reorder_id
@@ -1425,7 +1428,7 @@ def get_model(
             )
 
     if model_type == QWEN2:
-        if FLASH_ATTENTION:
+        if FLASH_ATTENTION or SYSTEM == 'sophtpu':
             return FlashCausalLM(
                 model_id=model_id,
                 model_class=Qwen2ForCausalLM,

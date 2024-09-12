@@ -7,6 +7,7 @@ import os
 
 # import sccl
 import sys
+import argparse
 from text_generation_server.pb import generate_pb2
 from text_generation_server.models.flash_causal_lm import FlashCausalLMBatch
 from text_generation_server.models import Model, get_model
@@ -28,12 +29,37 @@ logger.add(log_file, level=soph_config.SLOG_LEVEL)
 
 DECODE_TOKEN_LEN = soph_config.DECODE_TOKEN_LEN
 
+def default_llama_model(model, quantize):
+    model_configs = {
+        "llama": {
+            "gptq": {
+                "model_id": "/data/Llama-2-7b-Chat-GPTQ",
+                "dtype": "float16"
+            },
+            "default": {
+                "model_id": "/data/llama-2-7b-chat-hf",
+                "dtype": "float16"
+            }
+        },
+        "qwen": {
+            "gptq": {
+                "model_id": "/data/Qwen2-7B-Instruct-GPTQ-Int4",
+                "dtype": "bfloat16"
+            },
+            "default": {
+                "model_id": "/data/Qwen2-7B",
+                "dtype": "bfloat16"
+            }
+        }
+    }
 
-def default_llama_model(quantize):
-    if quantize == "gptq":
-        model_id = "/data/Llama-2-7b-Chat-GPTQ"
-    else:
-        model_id = "/data/llama-2-7b-chat-hf"
+    model_info = model_configs.get(model, {}).get(quantize, model_configs.get(model, {}).get("default"))
+
+    if model_info is None:
+        raise ValueError(f"Unsupported model or quantization: {model}, {quantize}")
+
+    model_id = model_info["model_id"]
+    dtype = model_info["dtype"]
 
     model = get_model(
         model_id=model_id,
@@ -42,7 +68,7 @@ def default_llama_model(quantize):
         sharded=False,
         quantize=None,
         speculate=None,
-        dtype="float16",
+        dtype=dtype,
         trust_remote_code=False,
         max_input_tokens=512,
     )
@@ -70,9 +96,9 @@ def default_pb_stop_parameters(max_new_tokens=100):
 def defatult_multi_batch_pb(num_request):
     questions = [
         "What is Deep Learning?",
-        "What is TPU?",
-        "Consider a scenario where an autonomous vehicle must make an ethical decision between two unavoidable outcomes: saving the passengers inside the vehicle or protecting pedestrians. Discuss how a large language model (LLM) could be integrated into the vehicle's decision-making system to assist with ethical considerations. What are the potential benefits and limitations of relying on an LLM for such critical decisions?",
-    ]
+        # "What is TPU?",
+        # "Consider a scenario where an autonomous vehicle must make an ethical decision between two unavoidable outcomes: saving the passengers inside the vehicle or protecting pedestrians. Discuss how a large language model (LLM) could be integrated into the vehicle's decision-making system to assist with ethical considerations. What are the potential benefits and limitations of relying on an LLM for such critical decisions?",
+    ]*num_request
     requests = []
     for i in range(num_request):
         requests.append(
@@ -92,8 +118,9 @@ def defatult_multi_batch_pb(num_request):
     return batch_pb
 
 
-def test_whole_model(batches=1, quantize=None):
-    model = default_llama_model(quantize)
+def test_whole_model(batches=1, model_id="llama2", quantize=None):
+    logger.info(f"Model id: {model_id}, Quantize: {quantize}, Batch: {batches}")
+    model = default_llama_model(model_id, quantize)
     num_blocks = 1024
     cache_manager = model.init_kv_cache(
         num_blocks,
@@ -120,14 +147,20 @@ def test_whole_model(batches=1, quantize=None):
                     generation.prefill_tokens.texts
                 )
             generated_text[generation.request_id] += generation.tokens.texts[0]
-        # logger.info(f"generation: {generations}")
+        logger.info(f"generation: {generations}")
 
     for key in generated_text.keys():
         logger.info(f"rank: {RANK}, Batch {key}: {generated_text[key]}")
 
     del cache_manager
 
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--model', type=str, required=True, choices=['llama','qwen'], help='Model name to test (e.g., llama, qwen)')
+    parser.add_argument('--quantize', type=str, default=None, choices=['gptq'], help='Quantization method (e.g., gptq)')
+    parser.add_argument('--batch', type=int, default=1, help='Batch size for testing')
+    args = parser.parse_args()
+    test_whole_model(batches=args.batch, model_id=args.model, quantize=args.quantize)
 
 if __name__ == "__main__":
-    test_whole_model(1)
-    # test_whole_model(1, quantize='gptq')#test w4a16
+    main()
