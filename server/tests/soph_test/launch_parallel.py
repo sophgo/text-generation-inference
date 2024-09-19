@@ -12,15 +12,16 @@ import multiprocessing
 config = {
     # "TENSOR_DUMP": "ON",
     # "TENSOR_DUMP_PATH": "/data/tensor_dump",
-    # "DECODE_TOKEN_LEN": 2,
-    'DEBUG_MODE':'ON',
+    "DECODE_TOKEN_LEN": 10,
+    # 'DEBUG_MODE':'ON',
+    # 'DEBUG_HIDDEN_LAYERS': 1,
     'MASTER_ADDR':'0.0.0.0',
     'MASTER_PORT':6000,
     'RANK':0,
-    'WORLD_SIZE':8,
+    'WORLD_SIZE':2,
     'OMPI_COMM_WORLD_RANK': 0,
-    'OMPI_COMM_WORLD_SIZE': 8,
-    'CUDA_VISIBLE_DEVICES': 0,
+    'OMPI_COMM_WORLD_SIZE': 2,
+    # 'CUDA_VISIBLE_DEVICES': 0,
 }
 
 def gen_cmd(command, extr_cfg:dict={}, rank=0, with_log=False):
@@ -47,12 +48,15 @@ def execute_local_command(cmd):
 cmd = '''\
 python3 -u tests/soph_test/test_whole_parallel.py'''
 
+# cmd = '''\
+# python3 -u tests/soph_test/test_all_reduce.py'''
+
 threads = []
-for i in range(8):
+for i in range(2):
     cfg_tmp = copy.deepcopy(config)
     cfg_tmp['RANK'] = i
     cfg_tmp['OMPI_COMM_WORLD_RANK'] = i
-    cfg_tmp['CUDA_VISIBLE_DEVICES'] = i // 4
+    # cfg_tmp['CUDA_VISIBLE_DEVICES'] = i // 4
     wrappered_cmd = gen_cmd(cmd, cfg_tmp, i, True)
     print(wrappered_cmd)
     threads.append(

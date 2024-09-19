@@ -102,8 +102,8 @@ def initialize_torch_distributed():
 
 def initialize_torch_distributed_sophon():
     import torch_tpu
-    os.environ['OMPI_COMM_WORLD_RANK'] = str(RANK)
-    os.environ['OMPI_COMM_WORLD_SIZE'] = str(WORLD_SIZE)
+    # os.environ['OMPI_COMM_WORLD_RANK'] = str(RANK)
+    # os.environ['OMPI_COMM_WORLD_SIZE'] = str(WORLD_SIZE)
 
     # assert WORLD_SIZE <= torch_tpu.tpu.device_count(), "Each process is one tpu"
     options = torch_tpu.ProcessGroupSCCLOptions()
@@ -120,6 +120,7 @@ def initialize_torch_distributed_sophon():
 
         if not torch.distributed.is_initialized():
             # Call the init process.
+            logger.info(f'distribute initilizing........')
             torch.distributed.init_process_group(
                 backend="sccl",
                 world_size=WORLD_SIZE,
