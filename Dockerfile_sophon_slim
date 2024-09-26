@@ -51,7 +51,6 @@ RUN cd server && \
         --grpc_python_out=text_generation_server/pb --mypy_out=text_generation_server/pb ../proto/generate.proto && \
     find text_generation_server/pb/ -type f -name "*.py" -print0 -exec sed -i -e 's/^\(import.*pb2\)/from . \1/g' {} \; && \
     touch text_generation_server/pb/__init__.py && \
-    pip install -r requirements_common.txt --no-cache-dir --index-url ${PIP_INDEX_URL} && \
     pip install -e . --no-cache-dir --index-url ${PIP_INDEX_URL} && \
     mkdir -p /opt/lib && \
     find "$(python -c "import site; print(site.getsitepackages()[0])")/torch/lib/" -name libgomp*.so.1 -exec sh -c 'ln -sf "$(find / -name libomp.so -print -quit)" "/opt/lib/$(basename {})"' \;
