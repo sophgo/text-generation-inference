@@ -363,8 +363,9 @@ class HeterogeneousNextTokenChooser:
             scores[:, j] = _scores
             next_ids[:, j] = _next_ids
         next_ids = next_ids.view(B * S)
-        allscores = scores.view(B * S, -1)
-        alllogprobs = torch.log_softmax(allscores, -1)
+        # allscores = scores.view(B * S, -1)
+        # alllogprobs = torch.log_softmax(allscores, -1)
+        alllogprobs = None
 
         if speculated_ids is not None:
             accepted_ids = []
@@ -398,16 +399,14 @@ class HeterogeneousNextTokenChooser:
                 speculative_scores = speculative_scores[indices + accepted_ids - 1]
         else:
             accepted_ids = torch.ones_like(next_ids)
-            logprobs = alllogprobs
+        #     logprobs = alllogprobs
 
-        if next_ids.dtype != torch.int64:
-            next_ids = next_ids.type(torch.int64)
+        # if next_ids.dtype != torch.int64:
+        #     next_ids = next_ids.type(torch.int64)
         if soph_config.DEBUG_MODE:
             next_ids = torch.zeros_like(next_ids, device='cpu').to(next_ids.device)
-        # TODO next_ids will be pollute by gather
-        # logger.info(f'next_ids shape: {next_ids.shape}, value: {next_ids.cpu()}')
-        next_logprobs = torch.gather(logprobs.cpu(), 1, next_ids.cpu().view(-1, 1)).view(-1).to(next_ids.device)
-        # next_logprobs = torch.gather(logprobs, 1, next_ids.view(-1, 1)).view(-1)
+        # next_logprobs = torch.gather(logprobs.cpu(), 1, next_ids.cpu().view(-1, 1)).view(-1).to(next_ids.device)
+        next_logprobs = None
 
         if speculate > 0:
             if speculative_scores is not None:

@@ -1304,7 +1304,7 @@ class FlashCausalLM(Model):
         config.quantize = quantize
         config.speculator = speculator
 
-        # torch.distributed.barrier(group=self.process_group)
+        torch.distributed.barrier(group=self.process_group)
 
         weights_loader = get_loader(quantize, model_id, revision)
         filenames = weight_files(model_id, revision=revision, extension=".safetensors")
@@ -1322,7 +1322,7 @@ class FlashCausalLM(Model):
         if soph_config.TENSOR_DUMP:
             model.apply(lambda x: x.register_forward_hook(tensor_dump_output_hook))
             model.apply(lambda x: x.register_forward_pre_hook(tensor_dump_input_hook))
-        # torch.distributed.barrier(group=self.process_group)
+        torch.distributed.barrier(group=self.process_group)
 
         # VLM models define the config we care about in their text_config
         text_config = getattr(config, "text_config", None)
@@ -2159,17 +2159,6 @@ class FlashCausalLM(Model):
             speculative_logits,
         )
 
-        # tensor shapes here are very small, and cpu is efficient.
-        if out.device.type == 'tpu':
-            next_input_ids = next_input_ids.cpu()
-            accepted_ids = accepted_ids.cpu()
-            batch.input_ids = batch.input_ids.cpu()
-            batch.position_ids = batch.position_ids.cpu()
-            batch.slot_indices = batch.slot_indices.cpu()
-            batch.cu_seqlen_prefill = batch.cu_seqlen_prefill.cpu() if batch.cu_seqlen_prefill is not None else None
-            batch.all_input_ids_tensor = batch.all_input_ids_tensor.cpu()
-            batch.input_lengths_tensor = batch.input_lengths_tensor.cpu()
-
         batch_top_token_ids, batch_top_token_logprobs = batch_top_tokens(
             batch.top_n_tokens, batch.top_n_tokens_tensor, logprobs, accepted_ids
         )
@@ -2277,7 +2266,7 @@ class FlashCausalLM(Model):
             # if prefill_logprobs_tensor.device.type == 'tpu':
             #     prefill_tokens_indices = prefill_tokens_indices.to(prefill_logprobs_tensor.device)
             prefill_logprobs = torch.gather(
-                prefill_logprobs_tensor, 1, prefill_tokens_indices.view(-1, 1)
+                prefill_logprobs_tensor, 1, prefill_tokens_indices.view(-1, 1).to(torch.int64)
             )
             # GPU <-> CPU sync
             prefill_logprobs = prefill_logprobs.view(-1).tolist()
@@ -2293,7 +2282,7 @@ class FlashCausalLM(Model):
             )
 
         # GPU <-> CPU sync
-        next_token_logprobs = next_token_logprobs.tolist()
+        # next_token_logprobs = next_token_logprobs.tolist()
         next_token_ids = next_input_ids.tolist()
         accepted_ids = accepted_ids.tolist()
 
@@ -2585,15 +2574,6 @@ class FlashCausalLM(Model):
             batch.prefill_cu_outlens = None
             batch.prefill_head_indices = None
             batch.prefill_next_token_indices = None
-
-        if out.device.type == 'tpu':
-            batch.all_input_ids_tensor = batch.all_input_ids_tensor.to(out.device)
-            batch.input_ids = batch.input_ids.to(out.device)
-            batch.position_ids = batch.position_ids.to(out.device)
-            batch.slot_indices = batch.slot_indices.to(out.device)
-            batch.cu_seqlen_prefill = batch.cu_seqlen_prefill.to(out.device) if batch.cu_seqlen_prefill is not None else None
-            batch.all_input_ids_tensor = batch.all_input_ids_tensor.to(out.device)
-            batch.input_lengths_tensor = batch.input_lengths_tensor.to(out.device)
 
         forward_ns = start_decode - start
         decode_ns = time.time_ns() - start_decode
