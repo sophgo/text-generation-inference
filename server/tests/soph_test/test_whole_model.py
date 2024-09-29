@@ -129,5 +129,5 @@ def test_whole_model(batches=1, quantize=None):
 
 
 if __name__ == "__main__":
-    # test_whole_model(1)
-    test_whole_model(1, quantize='gptq')#test w4a16
+    test_whole_model(1)
+    # test_whole_model(1, quantize='gptq')#test w4a16

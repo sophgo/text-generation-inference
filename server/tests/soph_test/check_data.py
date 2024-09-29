@@ -4,8 +4,8 @@ import copy
 import numpy as np
 import torch.nn.functional as F
 
-tpu_pth = '/workspace/dumped_tensors/0/tpu/'
-gpu_pth = '/workspace/dumped_tensors/0/gpu/'
+tpu_pth = '/data/dumped_tensors/0/tpu-master/'
+gpu_pth = '/data/dumped_tensors/0/tpu/'
 
 def split_files_by_stage():
     tpu_files = os.listdir(tpu_pth)
@@ -68,7 +68,8 @@ def compare_all(tpu_name, gpu_name):
     tpu_data = torch.load(os.path.join(tpu_pth, tpu_name), map_location='cpu')
     gpu_data = torch.load(os.path.join(gpu_pth, gpu_name), map_location='cpu')
     print(f'------------------------------ tpu_data_num: {len(tpu_data)}, gpu_data_num: {len(gpu_data)} --')
-    for idx in range(len(tpu_data)):
+    data_num = 1 if isinstance(tpu_data, torch.Tensor) else len(tpu_data)
+    for idx in range(data_num):
         _tpu_data = tpu_data[idx]
         _gpu_data = gpu_data[idx]
         print(f'======== idx: {idx} =========')
@@ -88,14 +89,54 @@ def compare_all(tpu_name, gpu_name):
 # print(gpu_fs)
 
 
-# tpu_files, gpu_files = get_all_files()
+tpu_files, gpu_files = get_all_files()
 # print(f'=========== files list ============')
 # print(tpu_files)
 # print(gpu_files)
+# with open('tmp.txt', 'w') as f:
+#     f.write(str(tpu_files))
+#     f.write(str(gpu_files))
+# exit(0)
 
-# torch.set_printoptions(sci_mode=False, precision=8)
+torch.set_printoptions(sci_mode=False, precision=4)
 
-tpu_file = '73_2_0_FlashLlamaModel_output.pth'
-gpu_file = '63_2_0_FlashLlamaModel_output.pth'
+# tpu_file = '252_9_0_FlashLlamaLayer_output.pth'
+# gpu_file = '214_0_0_FlashLlamaLayer_output.pth'
+
+tpu_sel = list(filter(lambda x: 'FlashLlamaAttention_input' in x, tpu_files))
+gpu_sel = list(filter(lambda x: 'FlashLlamaAttention_input' in x, gpu_files))
+
+tpu_file = tpu_sel[2]
+gpu_file = gpu_sel[2]
+print(f'{tpu_file=}, {gpu_file=}')
+
 # compare_tensor(tpu_file, gpu_file, 3)
-compare_all(tpu_file, gpu_file)
+# compare_all(tpu_file, gpu_file)
+
+tpu_data = torch.load(os.path.join(tpu_pth, tpu_file), map_location='cpu')
+gpu_data = torch.load(os.path.join(gpu_pth, gpu_file), map_location='cpu')
+def print_data(data):
+    data = [data] if isinstance(data, torch.Tensor) else data
+    for idx, item in enumerate(data):
+        if item is None:
+            print(f'{idx}: {None}')
+        elif isinstance(item, tuple):
+            print(f'{idx}: {[t.shape for t in item]}')
+        elif isinstance(item, torch.Tensor):
+            if item.numel() < 20:
+                print(f'{idx}: {item}')
+            else:
+                print(f'{idx}: {item.shape}')
+        else:
+            print(f'{idx}: {item}')
+
+print_data(tpu_data)
+print('='*50)
+print_data(gpu_data)
+print('-'*50)
+tpu_sel_data = tpu_data[1]#[0][:8,0,0,:10]
+gpu_sel_data = gpu_data[1]#[0][:8,0,0,:10]
+print(tpu_sel_data)
+print(gpu_sel_data)
+print(F.cosine_similarity(tpu_sel_data.to(torch.float).flatten(), gpu_sel_data.to(torch.float).flatten(), dim=0))
+
