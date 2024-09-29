@@ -1,6 +1,6 @@
 # 使用 SOPHON TPU 在 TGI 框架中推理 Llama2
 
-本项目在[TGI v1.4.3版本](https://github.com/huggingface/text-generation-inference/releases/tag/v1.4.3)上支持 Llama2 使用 Sophon TPU SG2260进行推理。
+本项目在[TGI v2.2.0版本](https://github.com/huggingface/text-generation-inference/releases/tag/v2.2.0)上支持 Llama2 使用 Sophon TPU SG2260进行推理。
 
 目前支持 Llama2 7B/70B 单芯/多芯推理
 
@@ -38,7 +38,7 @@ bunzip2 -c docker-soph_tgi-\<TAG\>.tar.bz2 | docker load
 #### 手动编译 docker 镜像
 
 ```shell
-docker build -t soph_tgi:0.1-slim -f Dockerfile_sophon_slim .
+docker build -t soph_tgi:0.2-slim -f Dockerfile_sophon_slim .
 ```
 
 ### Runtime环境
@@ -56,7 +56,7 @@ docker 启动 Llama2 推理服务，将`模型权重`、`运行时目录`和`dev
 #### Cmodel 推理
 
 ```shell
-docker run -td --restart always --name <CONTAINER_NAME> --shm-size 1g -p 8080:80 -v <DATA_PATH>:/data/llama-2-7b-chat-hf -v /opt/tpuv7:/opt/tpuv7 sophon_tgi:0.1-slim --model-id /data/llama-2-7b-chat-hf
+docker run -td --restart always --name <CONTAINER_NAME> --shm-size 1g -p 8080:80 -v <DATA_PATH>:/data/llama-2-7b-chat-hf -v /opt/tpuv7:/opt/tpuv7 sophon_tgi:0.2-slim --model-id /data/llama-2-7b-chat-hf
 ```
 
 说明：
@@ -67,20 +67,13 @@ docker run -td --restart always --name <CONTAINER_NAME> --shm-size 1g -p 8080:80
 #### Device 推理
 
 ```shell
-docker run -td --restart always --name <CONTAINER_NAME> --shm-size 1g -p 8080:80 --device /etc/sg-sophon-drv-<X>:/etc/sg-sophon-drv-<X> -v <DATA_PATH>:/data -v /opt/tpuv7:/opt/tpuv7 sophon_tgi:0.1 --model-id /data/llama-2-7b-chat-hf
+docker run -td --restart always --name <CONTAINER_NAME> --shm-size 1g -p 8080:80 --device /etc/sg-sophon-drv-<X>:/etc/sg-sophon-drv-<X> -v <DATA_PATH>:/data -v /opt/tpuv7:/opt/tpuv7 sophon_tgi:0.2-slim --model-id /data/llama-2-7b-chat-hf --num-shard <SHARD_NUM>
 ```
 
 说明：
 1. Device推理时需要将device和runtime目录映射到docker容器内。`<X>`表示device ID，如果需要用到多个Device则需要将其全部映射到docker容器内
 2. `TPUTRAIN_CORE_NUM=<CORE_NUM>` 环境变量可以指定推理使用的TPU核数
-
-#### 免安装runtime方式
-
-解压runtime压缩包并映射到docker容器中
-
-```shell
-docker run -td --restart always --name <CONTAINER_NAME> --shm-size 1g -p 8080:80 --device /etc/sg-sophon-drv-<X>:/etc/sg-sophon-drv-<X> -v <DATA_PATH>:/data -v $(realpath tpuv7-runtime-emulator-onednn_0.1.0_x86_64/opt/tpuv7/tpuv7-runtime-emulator-onednn_0.1.0/):/opt/tpuv7/tpuv7-current sophon_tgi:0.1 --model-id /data/llama-2-7b-chat-hf
-```
+3. `SHARD_NUM` 表示使用并行推理的芯片数量，目前在llama2-7b上测试过单芯，在llama2-7b上测试过双芯
 
 
 docker容器创建后将自动启动TGI服务，在服务启动成功后可向服务器发送POST请求

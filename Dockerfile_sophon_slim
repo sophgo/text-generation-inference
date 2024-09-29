@@ -1,4 +1,4 @@
-FROM ghcr.io/huggingface/text-generation-inference:1.4 as builder
+FROM ghcr.io/huggingface/text-generation-inference:2.2.0 as builder
 
 # soph run
 FROM ubuntu:22.04 as base
@@ -46,11 +46,6 @@ COPY --from=builder /usr/local/bin/text-generation-* /usr/local/bin/
 # compile TGI
 RUN cd server && \
     pip install -r requirements_sophgo.txt --no-cache-dir --index-url ${PIP_INDEX_URL} && \
-    mkdir -p text_generation_server/pb && \
-    python -m grpc_tools.protoc -I../proto --python_out=text_generation_server/pb \
-        --grpc_python_out=text_generation_server/pb --mypy_out=text_generation_server/pb ../proto/generate.proto && \
-    find text_generation_server/pb/ -type f -name "*.py" -print0 -exec sed -i -e 's/^\(import.*pb2\)/from . \1/g' {} \; && \
-    touch text_generation_server/pb/__init__.py && \
     pip install -e . --no-cache-dir --index-url ${PIP_INDEX_URL} && \
     mkdir -p /opt/lib && \
     find "$(python -c "import site; print(site.getsitepackages()[0])")/torch/lib/" -name libgomp*.so.1 -exec sh -c 'ln -sf "$(find / -name libomp.so -print -quit)" "/opt/lib/$(basename {})"' \;
