@@ -500,8 +500,9 @@ class FlashLlamaModel(torch.nn.Module):
         process_group = weights.process_group
         self.tp_rank = process_group.rank()
         self.tp_world_size = process_group.size()
+        # NOTE: accept prefix input for llava-next
         self.embed_tokens = SophTensorEmbedding(
-            prefix="model.embed_tokens", weights=weights
+            prefix="model.embed_tokens"  if not prefix else f"{prefix}.model.embed_tokens", weights=weights
         )
 
         self.layers = nn.ModuleList()
@@ -510,7 +511,7 @@ class FlashLlamaModel(torch.nn.Module):
                 FlashLlamaLayer(
                     index=0,
                     prefix=(
-                        "model.layers.0" if not prefix else "{prefix}.model.layers.0"
+                        "model.layers.0" if not prefix else f"{prefix}.model.layers.0"
                     ),
                     config=config,
                     weights=weights,
@@ -533,6 +534,8 @@ class FlashLlamaModel(torch.nn.Module):
                 )
                 # Skip first and last layers
                 for layer_id in range(1, config.num_hidden_layers - 1)
+                # layer_id range modified for quick test
+                #for layer_id in range(1, 2)
             ]
         )
 
@@ -552,7 +555,7 @@ class FlashLlamaModel(torch.nn.Module):
                         dequant_weights=dequant_weights
                     )
                 )
-        self.norm_soph = SophLlamaRMSNorm(prefix="model.norm", weights=weights, eps=config.rms_norm_eps)
+        self.norm_soph = SophLlamaRMSNorm(prefix="model.norm" if not prefix else f"{prefix}.model.norm", weights=weights, eps=config.rms_norm_eps)
 
         self.gradient_checkpointing = False
 
@@ -656,8 +659,9 @@ class FlashLlamaForCausalLM(torch.nn.Module):
             )
 
         with no_fp8(weights):
+            # NOTE: modify prefix for llava-next
             self.embed_tokens = SophTensorEmbedding(
-                prefix="model.embed_tokens", weights=weights
+                prefix="model.embed_tokens" if not prefix else f"{prefix}.model.embed_tokens", weights=weights
             )
         self.model = FlashLlamaModel(prefix, config, weights, dequant_weights)
         if config.tie_word_embeddings:

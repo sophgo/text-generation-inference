@@ -1,10 +1,16 @@
 def load_text_model(prefix, config, weights, name=None):
     if config.model_type == "llama":
-        from text_generation_server.models.custom_modeling.flash_llama_modeling import (
-            FlashLlamaForCausalLM,
-        )
-
-        return FlashLlamaForCausalLM(prefix, config, weights, name=name)
+        prefix = "language_model"
+        device = weights.device
+        if device.type == 'tpu':
+            from text_generation_server.models.custom_modeling.soph_llama_modeling import (
+                FlashLlamaForCausalLM,
+            )
+        else:
+            from text_generation_server.models.custom_modeling.flash_llama_modeling import (
+                FlashLlamaForCausalLM,
+            )
+        return FlashLlamaForCausalLM(prefix, config, weights)
     elif config.model_type == "mistral":
         from text_generation_server.models.custom_modeling.flash_mistral_modeling import (
             FlashMistralForCausalLM,

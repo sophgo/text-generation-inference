@@ -195,6 +195,11 @@ if SYSTEM == 'sophtpu':
     from text_generation_server.models.custom_modeling.soph_qwen2_modeling import (
         Qwen2ForCausalLM,
     )
+    from text_generation_server.models.idefics import IDEFICSSharded
+    from text_generation_server.models.custom_modeling.soph_llava_next import (
+        LlavaNextForConditionalGeneration,
+    )
+    #from text_generation_server.models.custom_modeling.llava_next import LlavaNextForConditionalGeneration
 
 if FLASH_ATTENTION:
     __all__.append(FlashCausalLM)
@@ -1600,6 +1605,9 @@ def get_model(
             raise NotImplementedError(FLASH_ATT_ERROR_MESSAGE.format("Idefics"))
 
     if model_type == LLAVA_NEXT:
+        from text_generation_server.models.custom_modeling.soph_llava_next import LlavaNextForConditionalGeneration
+        #from text_generation_server.models.custom_modeling.llava_next import LlavaNextForConditionalGeneration
+        FLASH_ATTENTION = True
         if FLASH_ATTENTION:
             return VlmCausalLM(
                 model_class=LlavaNextForConditionalGeneration,

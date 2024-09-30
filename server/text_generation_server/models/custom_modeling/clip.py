@@ -19,6 +19,9 @@ from text_generation_server.layers import (
     TensorParallelRowLinear,
 )
 
+from loguru import logger
+import time
+import torch_tpu
 
 class CLIPVisionEmbeddings(nn.Module):
     def __init__(self, prefix, config: CLIPVisionConfig, weights):
@@ -30,7 +33,6 @@ class CLIPVisionEmbeddings(nn.Module):
 
         # TODO Should we TP this ?
         self.class_embedding = weights.get_tensor(f"{prefix}.class_embedding")
-
         self.patch_embedding = nn.Conv2d(
             in_channels=config.num_channels,
             out_channels=self.embed_dim,
@@ -41,21 +43,26 @@ class CLIPVisionEmbeddings(nn.Module):
         self.patch_embedding.weight = nn.Parameter(
             weights.get_tensor(f"{prefix}.patch_embedding.weight"), requires_grad=False
         )
-
         self.num_patches = (self.image_size // self.patch_size) ** 2
         self.num_positions = self.num_patches + 1
         self.position_embedding = TensorParallelEmbedding(
             prefix=f"{prefix}.position_embedding", weights=weights
         )
+        
+        #Modified tensor to change position id to int32:
+        #torch.arange(self.num_positions, device=weights.device).expand((1, -1)),
+
         self.register_buffer(
             "position_ids",
-            torch.arange(self.num_positions, device=weights.device).expand((1, -1)),
+            torch.arange(self.num_positions, dtype=torch.int32, device=weights.device).expand((1, -1)),
             persistent=False,
         )
 
     def forward(self, pixel_values: torch.FloatTensor) -> torch.Tensor:
         batch_size = pixel_values.shape[0]
         target_dtype = self.patch_embedding.weight.dtype
+        #import pdb
+        #pdb.set_trace() #calling Conv2d
         patch_embeds = self.patch_embedding(
             pixel_values.to(dtype=target_dtype)
         )  # shape = [*, width, grid, grid]
@@ -63,6 +70,8 @@ class CLIPVisionEmbeddings(nn.Module):
 
         class_embeds = self.class_embedding.expand(batch_size, 1, -1)
         embeddings = torch.cat([class_embeds, patch_embeds], dim=1)
+        #import pdb
+        #pdb.set_trace() #TensorParallelEmbedding
         embeddings = embeddings + self.position_embedding(self.position_ids)
         return embeddings
 
@@ -153,7 +162,6 @@ class CLIPAttention(nn.Module):
         causal_attention_mask: Optional[torch.Tensor] = None,
     ) -> Tuple[torch.Tensor, Optional[torch.Tensor], Optional[Tuple[torch.Tensor]]]:
         """Input shape: Batch x Time x Channel"""
-
         bsz, tgt_len, _ = hidden_states.size()
 
         # get query proj
@@ -177,13 +185,11 @@ class CLIPAttention(nn.Module):
 
         src_len = key_states.size(1)
         attn_weights = torch.bmm(query_states, key_states.transpose(1, 2))
-
         if attn_weights.size() != (bsz * self.num_heads, tgt_len, src_len):
             raise ValueError(
                 f"Attention weights should be of size {(bsz * self.num_heads, tgt_len, src_len)}, but is"
                 f" {attn_weights.size()}"
             )
-
         # apply the causal_attention_mask first
         if causal_attention_mask is not None:
             if causal_attention_mask.size() != (bsz, 1, tgt_len, src_len):
@@ -207,13 +213,11 @@ class CLIPAttention(nn.Module):
                 + attention_mask
             )
             attn_weights = attn_weights.view(bsz * self.num_heads, tgt_len, src_len)
-
         attn_weights = nn.functional.softmax(attn_weights, dim=-1)
 
         attn_probs = nn.functional.dropout(
             attn_weights, p=self.dropout, training=self.training
         )
-
         attn_output = torch.bmm(attn_probs, value_states)
 
         if attn_output.size() != (bsz * self.num_heads, tgt_len, self.head_size):
@@ -226,8 +230,7 @@ class CLIPAttention(nn.Module):
         attn_output = attn_output.transpose(1, 2)
         attn_output = attn_output.reshape(bsz, tgt_len, self.embed_dim)
 
-        attn_output = self.out_proj(attn_output)
-
+        attn_output = self.out_proj(attn_output)  
         return attn_output, None
 
 
@@ -242,13 +245,45 @@ class CLIPMLP(nn.Module):
         self.fc2 = TensorParallelRowLinear.load(
             prefix=f"{prefix}.fc2", config=config, weights=weights, bias=True
         )
-
     def forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
         hidden_states = self.fc1(hidden_states)
         hidden_states = self.activation_fn(hidden_states)
         hidden_states = self.fc2(hidden_states)
         return hidden_states
 
+class SophCLIPMLP(nn.Module):
+    def __init__(self, prefix, config, weights):
+        super().__init__()
+        self.config = config
+        """
+        self.activation_fn = ACT2FN[config.hidden_act]
+        self.fc1 = TensorParallelColumnLinear.load(
+            prefix=f"{prefix}.fc1", config=config, weights=weights, bias=True
+        )
+        self.fc2 = TensorParallelRowLinear.load(
+            prefix=f"{prefix}.fc2", config=config, weights=weights, bias=True
+        )
+        """
+        self.w1 = weights.get_sharded(f"{prefix}.fc1.weight", dim=0, to_device=False).transpose(0,1).contiguous().to('tpu')
+        #self.act = ACT2FN[config.projector_hidden_act]
+        self.b1 = weights.get_sharded(f"{prefix}.fc1.bias", dim=0, to_device=False).contiguous().to('tpu')
+        self.w2 = weights.get_sharded(f"{prefix}.fc2.weight", dim=1, to_device=False).transpose(0,1).contiguous().to('tpu')
+        self.b2 = weights.get_sharded(f"{prefix}.fc2.bias", dim=0, to_device=False).contiguous().to('tpu')
+        #import pdb
+        #pdb.set_trace
+
+    def forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
+        hidden_states = hidden_states.contiguous()
+        out1 = torch.zeros(hidden_states.shape[0], hidden_states.shape[1], self.w1.shape[1], dtype=self.w1.dtype).contiguous().to('tpu')
+        p = torch.zeros(hidden_states.shape[0], hidden_states.shape[1], self.w1.shape[1], dtype=self.w1.dtype).contiguous().to('tpu')
+        output = torch.zeros(hidden_states.shape[0], hidden_states.shape[1],  self.w2.shape[1], dtype=self.w1.dtype).contiguous().to('tpu')
+        start_time = time.perf_counter()
+        torch.ops.my_ops.mlp_forward(hidden_states, self.w1, self.w2, self.b1, self.b2, out1, p, output)
+        torch_tpu.tpu.synchronize()
+        end_time = time.perf_counter()
+        logger.info(f"***SophCLIPMLP running time: {(end_time - start_time):.6f} seconds")
+        logger.info(f"***SophCLIPMLP returned shape and stride:, {output.shape}, {output.stride()}")        
+        return output
 
 class CLIPEncoderLayer(nn.Module):
     def __init__(self, prefix, config: CLIPConfig, weights):
@@ -260,10 +295,10 @@ class CLIPEncoderLayer(nn.Module):
         self.layer_norm1 = nn.LayerNorm.load(
             prefix=f"{prefix}.layer_norm1", weights=weights, eps=config.layer_norm_eps
         )
-        self.mlp = CLIPMLP(prefix=f"{prefix}.mlp", config=config, weights=weights)
+        self.mlp = SophCLIPMLP(prefix=f"{prefix}.mlp", config=config, weights=weights)
         self.layer_norm2 = nn.LayerNorm.load(
             prefix=f"{prefix}.layer_norm2", weights=weights, eps=config.layer_norm_eps
-        )
+        )        
 
     def forward(
         self,
@@ -280,7 +315,10 @@ class CLIPEncoderLayer(nn.Module):
         """
         residual = hidden_states
 
+        #import pdb
+        #pdb.set_trace() #clip encoder: layernorm1
         hidden_states = self.layer_norm1(hidden_states)
+        #pdb.set_trace() #clip encoder: attention
         hidden_states, attn_weights = self.self_attn(
             hidden_states=hidden_states,
             attention_mask=attention_mask,
@@ -289,7 +327,9 @@ class CLIPEncoderLayer(nn.Module):
         hidden_states = residual + hidden_states
 
         residual = hidden_states
+        #pdb.set_trace() #clip encoder: layernorm2
         hidden_states = self.layer_norm2(hidden_states)
+        #pdb.set_trace() #clip encoder: mlp
         hidden_states = self.mlp(hidden_states)
         hidden_states = residual + hidden_states
 
@@ -401,6 +441,8 @@ class CLIPEncoder(nn.Module):
                     prefix=f"{prefix}.layers.{i}", config=config, weights=weights
                 )
                 for i in range(config.num_hidden_layers)
+                #change index range for quikcer test
+                #for i in range(1)
             ]
         )
 
@@ -601,14 +643,12 @@ class CLIPVisionTransformer(nn.Module):
 
         hidden_states = self.embeddings(pixel_values)
         hidden_states = self.pre_layrnorm(hidden_states)
-
         encoder_outputs = self.encoder(
             inputs_embeds=hidden_states,
         )
         last_hidden_state = encoder_outputs
         # pooled_output = last_hidden_state[:, 0, :]
         # pooled_output = self.post_layernorm(pooled_output)
-
         return BaseModelOutputWithPooling(
             last_hidden_state=last_hidden_state,
             # pooler_output=pooled_output,
@@ -798,7 +838,6 @@ class CLIPModel(nn.Module):
             attention_mask=attention_mask,
             position_ids=position_ids,
         )
-
         image_embeds = vision_outputs[1]
         image_embeds = self.visual_projection(image_embeds)
 
@@ -813,5 +852,4 @@ class CLIPModel(nn.Module):
         logit_scale = self.logit_scale.exp()
         logits_per_text = torch.matmul(text_embeds, image_embeds.t()) * logit_scale
         logits_per_image = logits_per_text.t()
-
         return logits_per_image, logits_per_text
