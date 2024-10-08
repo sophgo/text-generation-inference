@@ -320,6 +320,8 @@ class FlashLlamaAttention(torch.nn.Module):
     ):
         if self.quantized and cu_seqlen_prefill is not None:
             qkv = self.query_key_value_dequant(hidden_states, adapter_data)
+        elif self.quantized:
+            qkv = self.query_key_value(hidden_states, adapter_data, output=attn_output[0])
         else:
             qkv = self.query_key_value(hidden_states, adapter_data)
         query, key, value = qkv.split(
@@ -340,20 +342,22 @@ class FlashLlamaAttention(torch.nn.Module):
             # prefill
             save_slots = block_tables
             fetch_slots = None
-            torch.ops.my_ops.llama_attention(attn_output, query, key, value, kv_cache[0], kv_cache[1],
+            torch.ops.my_ops.llama_attention(attn_output[1], query, key, value, kv_cache[0], kv_cache[1],
                                               cos, sin, input_lengths, save_slots, fetch_slots, mask,
                                               block_tables.size(1), max_s, block_size, self.softmax_scale, 2)
         else :
             # decode
             save_slots = slots.unsqueeze(1)
             fetch_slots = block_tables
-            torch.ops.my_ops.llama_attention(attn_output, query, key, value, kv_cache[0], kv_cache[1],
+            torch.ops.my_ops.llama_attention(attn_output[1], query, key, value, kv_cache[0], kv_cache[1],
                                              cos, sin, input_lengths, save_slots, fetch_slots, mask,
                                              block_tables.size(1), max_s, block_size, self.softmax_scale, 3)
         if self.quantized and cu_seqlen_prefill is not None:
-            out = self.o_proj_dequant(attn_output.view(-1, self.num_heads * self.head_size))
+            out = self.o_proj_dequant(attn_output[1].view(-1, self.num_heads * self.head_size))
+        elif self.quantized:
+            out = self.o_proj(attn_output[1].view(-1, self.num_heads * self.head_size), output=attn_output[2])
         else:
-            out = self.o_proj(attn_output.view(-1, self.num_heads * self.head_size))
+            out = self.o_proj(attn_output[1].view(-1, self.num_heads * self.head_size))
         return out
 
 class SophLlamaMLP(nn.Module):
@@ -582,7 +586,10 @@ class FlashLlamaModel(torch.nn.Module):
         default_dtype = inputs_embeds.dtype
         residual = None
         mlp_buffer = torch.empty_like(inputs_embeds)
-        attn_buffer = inputs_embeds.new_empty((inputs_embeds.shape[0], self.num_heads, self.head_size))
+        attn_buffer = []
+        attn_buffer.append(inputs_embeds.new_empty(inputs_embeds.shape[0], (self.num_heads + 2 * self.num_key_value_heads) * self.head_size))
+        attn_buffer.append(inputs_embeds.new_empty((inputs_embeds.shape[0], self.num_heads, self.head_size)))
+        attn_buffer.append(torch.empty_like(inputs_embeds))
         rms_buffer = torch.empty_like(inputs_embeds)
         hidden_states = inputs_embeds
 

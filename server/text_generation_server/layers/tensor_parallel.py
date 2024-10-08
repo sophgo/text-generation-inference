@@ -32,8 +32,8 @@ class SuperLayer(torch.nn.Module):
         super().__init__()
         self.linear = linear
 
-    def forward(self, x):
-        return self.linear.forward(x)
+    def forward(self, x, **kwargs):
+        return self.linear.forward(x, **kwargs)
 
 
 class TensorParallelHead(SuperLayer):
@@ -199,8 +199,8 @@ class TensorParallelRowLinear(SuperLayer):
             process_group=weights.process_group,
         )
 
-    def forward(self, input: torch.Tensor, reduce: bool = True) -> torch.Tensor:
-        out = super().forward(input)
+    def forward(self, input: torch.Tensor, reduce: bool = True, **kwargs) -> torch.Tensor:
+        out = super().forward(input, **kwargs)
         if self.process_group.size() > 1 and reduce:
             if SYSTEM == "ipex":
                 ipex.distributed.all_reduce(out, group=self.process_group)

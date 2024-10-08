@@ -182,9 +182,9 @@ class TensorParallelMultiAdapterLinear(LoraLinear):
         )
 
     def forward(
-        self, input: torch.Tensor, adapter_data: "AdapterBatchData"
+        self, input: torch.Tensor, adapter_data: "AdapterBatchData", **kwargs
     ) -> torch.Tensor:
-        result = self.base_layer(input)
+        result = self.base_layer(input, **kwargs)
 
         # noop if no layer names are provided (e.g. for models without adapters)
         if self.layer_names is None:

@@ -176,6 +176,8 @@ class Qwen2Attention(torch.nn.Module):
     ):
         if self.quantized and cu_seqlen_prefill is not None:
             qkv = self.query_key_value_dequant(hidden_states)
+        elif self.quantized:
+            qkv = self.query_key_value(hidden_states, output=attention_output[0])
         else:
             qkv = self.query_key_value(hidden_states)
         query, key, value = qkv.split(
@@ -196,21 +198,23 @@ class Qwen2Attention(torch.nn.Module):
             # prefill
             save_slots = block_tables
             fetch_slots = None
-            torch.ops.my_ops.llama_attention(attention_output, query, key, value, kv_cache[0], kv_cache[1],
+            torch.ops.my_ops.llama_attention(attention_output[1], query, key, value, kv_cache[0], kv_cache[1],
                                               cos, sin, input_lengths, save_slots, fetch_slots, mask,
                                               block_tables.size(1), max_s, block_size, self.softmax_scale, 2)
         else :
             # decode
             save_slots = slots.unsqueeze(1)
             fetch_slots = block_tables
-            torch.ops.my_ops.llama_attention(attention_output, query, key, value, kv_cache[0], kv_cache[1],
+            torch.ops.my_ops.llama_attention(attention_output[1], query, key, value, kv_cache[0], kv_cache[1],
                                              cos, sin, input_lengths, save_slots, fetch_slots, mask,
                                              block_tables.size(1), max_s, block_size, self.softmax_scale, 3)
 
-        if self.quantized and cu_seqlen_prefill is not None:
-            out = self.o_proj_dequant(attention_output.view(-1, self.num_heads * self.head_size))
-        else:
-            out = self.o_proj(attention_output.view(-1, self.num_heads * self.head_size))
+        if self.quantized and cu_seqlen_prefill is not None: #quantized prefill
+            out = self.o_proj_dequant(attention_output[1].view(-1, self.num_heads * self.head_size))
+        elif self.quantized: #quantized decode
+            out = self.o_proj(attention_output[1].view(-1, self.num_heads * self.head_size), output=attention_output[2])
+        else: #normal
+            out = self.o_proj(attention_output[1].view(-1, self.num_heads * self.head_size))
         return out
 
 
@@ -383,7 +387,11 @@ class Qwen2Model(torch.nn.Module):
         default_dtype = hidden_states.dtype
         residual = None
         mlp_buffer = torch.empty_like(hidden_states)
-        attn_buffer = hidden_states.new_empty((hidden_states.shape[0], self.num_heads, self.head_size))
+       # {MM-QKV output, Attention output, Attention_FC output}
+        attn_buffer = []
+        attn_buffer.append(hidden_states.new_empty(hidden_states.shape[0], (self.num_heads + 2 * self.num_key_value_heads) * self.head_size))
+        attn_buffer.append(hidden_states.new_empty((hidden_states.shape[0], self.num_heads, self.head_size)))
+        attn_buffer.append(torch.empty_like(hidden_states))
         rms_buffer = torch.empty_like(hidden_states)
 
         # Get rotary cos and sin for this forward
