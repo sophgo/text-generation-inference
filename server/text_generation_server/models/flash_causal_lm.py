@@ -2283,6 +2283,8 @@ class FlashCausalLM(Model):
 
         # GPU <-> CPU sync
         # next_token_logprobs = next_token_logprobs.tolist()
+        accepted_ids = accepted_ids.cpu()
+        batch.input_lengths_tensor += accepted_ids
         next_token_ids = next_input_ids.tolist()
         accepted_ids = accepted_ids.tolist()
 
