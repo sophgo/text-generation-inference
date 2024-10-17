@@ -1,12 +1,31 @@
+import os
+RANK = int(os.environ.get("LOCAL_RANK", "0"))
+WORLD_SIZE = int(os.environ.get("LOCAL_WORLD_SIZE", "1"))
+
+import sys
+from loguru import logger
+
+if WORLD_SIZE > 1 or True:
+    fmt = (
+        "<green>[Rank "+str(RANK)+"] {time:HH:mm:ss.SSS}</green> | "
+        "<level>{level: <8}</level> | "
+        "<cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> "
+        "- <level>{message}</level>"
+    )
+    config = {
+        "handlers": [
+            {"sink": sys.stderr, "format": fmt},
+        ],
+    }
+    logger.configure(**config)
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 import torch.distributed
 import logging
-import os
 
 # import sccl
-import sys
 from text_generation_server.pb import generate_pb2
 from text_generation_server.models.flash_causal_lm import FlashCausalLMBatch
 from text_generation_server.models import Model, get_model
@@ -14,10 +33,6 @@ from text_generation_server.utils.adapter import AdapterParameters
 from text_generation_server.models.globals import set_adapter_to_index
 
 import soph_config
-from loguru import logger
-
-RANK = int(os.environ.get("LOCAL_RANK", "0"))
-WORLD_SIZE = int(os.environ.get("LOCAL_WORLD_SIZE", "1"))
 
 log_file = f"{os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))}/run_local_{RANK}.log"
 if os.path.exists(log_file):

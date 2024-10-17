@@ -1,4 +1,5 @@
 import torch
+import os
 
 from abc import ABC, abstractmethod
 from contextlib import contextmanager
@@ -243,6 +244,18 @@ class Weights:
 
         size = slice_.get_shape()[dim]
         block_size = (size + world_size - 1) // world_size
+
+        random_large_tensors = os.getenv('RANDOM_WEIGHTS')
+        if random_large_tensors:
+            shape = slice_.get_shape()
+            dtype = slice_.get_dtype()
+            shape[dim] = block_size
+            dtype_mapping = dict(
+                U8=torch.uint8,
+                BF16=torch.bfloat16,
+                FP16=torch.float16)
+            return torch.empty(shape, dtype=self.dtype if to_dtype else dtype_mapping[dtype], device=self.device)
+
         start = rank * block_size
         stop = (rank + 1) * block_size
 
