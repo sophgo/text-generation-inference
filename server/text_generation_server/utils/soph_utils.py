@@ -257,9 +257,10 @@ def llama_w4a16_dequant(src_weight_file, dst_weight_file, bits, groupsize, dtype
 def weight_reorder(model_id, quantize, dtype):
     from loguru import logger
     import os
+    import dist
 
     reorder_path = f"{model_id}-reorder"
-    if not os.path.exists(reorder_path):
+    if not os.path.exists(reorder_path) and dist.RANK == 0:
         logger.warning(f"Start weight reorder process...")
         if quantize == "gptq":
             copy_files(model_id, reorder_path, ".safetensors")
@@ -278,11 +279,12 @@ def weight_dequant(model_id, quantize, dtype):
     from loguru import logger
     from text_generation_server.utils.quantization import _get_quantizer_config
     import os
+    import dist
 
     quant_config = _get_quantizer_config(model_id, None)
 
     dequant_path = f"{model_id}-dequant"
-    if not os.path.exists(dequant_path):
+    if not os.path.exists(dequant_path) and dist.RANK == 0:
         logger.warning(f"Start weight dequant process...")
         if quantize == "gptq":
             copy_files(model_id, dequant_path, ".safetensors")
