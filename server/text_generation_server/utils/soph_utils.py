@@ -2,6 +2,7 @@ import torch
 import torch.nn.functional as F
 
 from loguru import logger
+import concurrent.futures
 
 
 def cpu_rmsnorm(hidden_states, weight, variance_epsilon):
@@ -200,36 +201,57 @@ def reorder_mlp_qzeros_down(tensor):
 
     return qzeros.contiguous()
 
+def gptq_reorder_kernel(out_tensors: list, dtype, name, file):
+    import re
+    tensor = file.get_tensor(name)
+    if re.match('.*\.self_attn.*\.qweight$', name):
+        tensor = reorder_mm_weight(tensor)
+    elif re.match('.*\.self_attn.*\.scales$', name):
+        tensor = reorder_mm_scale(tensor, dtype)
+    elif re.match('.*\.self_attn.*\.qzeros$', name):
+        tensor = reorder_mm_zeros(tensor)
+    elif re.match('.*\.self_attn.*\.bias$', name):
+        tensor = reorder_mm_bias(tensor, dtype)
+    elif re.match('.*\.mlp.*\.qweight$', name):
+        tensor = reorder_mlp_qweight(tensor)
+    elif re.match('.*\.mlp\.(up|gate)_proj\.qzeros$', name):
+        tensor = reorder_mlp_qzeros_up_gate(tensor)
+    elif re.match('.*\.mlp\.down_proj\.qzeros$', name):
+        tensor = reorder_mlp_qzeros_down(tensor)
+    elif re.match('.*\.mlp\.(up|gate)_proj\.scales$', name):
+        tensor = reorder_mlp_scales_up_gate(tensor, dtype)
+    elif re.match('.*\.mlp\.down_proj\.scales$', name):
+        tensor = reorder_mlp_scales_down(tensor, dtype)
+    if tensor.dtype not in (torch.uint8, torch.int32) and tensor.dtype!= dtype:
+        tensor = tensor.to(dtype)
+    out_tensors[name] = tensor
+
 def llama_w4a16_reorder(src_weight_file, dst_weight_file, dtype):
     from safetensors import safe_open
     from safetensors.torch import save_file
-    import re
     new_tensors = {}
     with safe_open(src_weight_file, framework="pt", device="cpu") as f:
-        for t_name in f.keys():
-            tensor = f.get_tensor(t_name)
-            if re.match('.*\.self_attn.*\.qweight$', t_name):
-                tensor = reorder_mm_weight(tensor)
-            elif re.match('.*\.self_attn.*\.scales$', t_name):
-                tensor = reorder_mm_scale(tensor, dtype)
-            elif re.match('.*\.self_attn.*\.qzeros$', t_name):
-                tensor = reorder_mm_zeros(tensor)
-            elif re.match('.*\.self_attn.*\.bias$', t_name):
-                tensor = reorder_mm_bias(tensor, dtype)
-            elif re.match('.*\.mlp.*\.qweight$', t_name):
-                tensor = reorder_mlp_qweight(tensor)
-            elif re.match('.*\.mlp\.(up|gate)_proj\.qzeros$', t_name):
-                tensor = reorder_mlp_qzeros_up_gate(tensor)
-            elif re.match('.*\.mlp\.down_proj\.qzeros$', t_name):
-                tensor = reorder_mlp_qzeros_down(tensor)
-            elif re.match('.*\.mlp\.(up|gate)_proj\.scales$', t_name):
-                tensor = reorder_mlp_scales_up_gate(tensor, dtype)
-            elif re.match('.*\.mlp\.down_proj\.scales$', t_name):
-                tensor = reorder_mlp_scales_down(tensor, dtype)
-            if tensor.dtype not in (torch.uint8, torch.int32) and tensor.dtype!= dtype:
-                tensor = tensor.to(dtype)
-            new_tensors[t_name] = tensor
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
+            futures = [executor.submit(gptq_reorder_kernel, new_tensors, dtype, key, f) for key in f.keys()]
+        for future in concurrent.futures.as_completed(futures):
+            future.result()
     save_file(new_tensors, dst_weight_file)
+
+def gptq_dequant_kernel(out_tensors: list, bits, groupsize, dtype, name, file):
+    import re
+    matched = re.match('(.*(self_attn|mlp)\..*_proj).qweight.*', name)
+    if matched:
+        prefix = matched.group(1)
+        print(prefix)
+        qweight = file.get_tensor(f'{prefix}.qweight')
+        qzeros = file.get_tensor(f'{prefix}.qzeros')
+        scales = file.get_tensor(f'{prefix}.scales')
+        bias = file.get_tensor(f'{prefix}.bias').contiguous()
+        tensor = dequant(qweight, qzeros, scales, bits, groupsize)
+        if 'self_attn' in name:
+            tensor = tensor.T.contiguous()
+        out_tensors[f'{prefix}.weight'] = tensor.to(dtype)
+        out_tensors[f'{prefix}.bias'] = bias.to(dtype)
 
 def llama_w4a16_dequant(src_weight_file, dst_weight_file, bits, groupsize, dtype):
     from safetensors import safe_open
@@ -237,20 +259,10 @@ def llama_w4a16_dequant(src_weight_file, dst_weight_file, bits, groupsize, dtype
     import re
     new_tensors = {}
     with safe_open(src_weight_file, framework="pt", device="cpu") as f:
-        for t_name in f.keys():
-            matched = re.match('(.*(self_attn|mlp)\..*_proj).qweight.*', t_name)
-            if matched:
-                prefix = matched.group(1)
-                print(prefix)
-                qweight = f.get_tensor(f'{prefix}.qweight')
-                qzeros = f.get_tensor(f'{prefix}.qzeros')
-                scales = f.get_tensor(f'{prefix}.scales')
-                bias = f.get_tensor(f'{prefix}.bias').contiguous()
-                tensor = dequant(qweight, qzeros, scales, bits, groupsize)
-                if 'self_attn' in t_name:
-                    tensor = tensor.T.contiguous()
-                new_tensors[f'{prefix}.weight'] = tensor.to(dtype)
-                new_tensors[f'{prefix}.bias'] = bias.to(dtype)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
+            futures = [executor.submit(gptq_dequant_kernel, new_tensors, bits, groupsize, dtype, key, f) for key in f.keys()]
+        for future in concurrent.futures.as_completed(futures):
+            future.result()
     save_file(new_tensors, dst_weight_file)
 
 
