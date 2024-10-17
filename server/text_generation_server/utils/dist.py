@@ -6,8 +6,8 @@ from loguru import logger
 from text_generation_server.utils.import_utils import SYSTEM
 
 # Tensor Parallelism settings
-RANK = int(os.getenv("RANK", "0"))
-WORLD_SIZE = int(os.getenv("WORLD_SIZE", "1"))
+RANK = int(os.getenv("LOCAL_RANK", "0"))
+WORLD_SIZE = int(os.getenv("LOCAL_WORLD_SIZE", "1"))
 
 if os.getenv("OMPI_COMM_WORLD_RANK"):
     RANK = int(os.getenv("OMPI_COMM_WORLD_RANK"))
@@ -120,14 +120,14 @@ def initialize_torch_distributed_sophon():
 
         if not torch.distributed.is_initialized():
             # Call the init process.
-            logger.info(f'distribute initilizing........')
+            logger.info(f'distribute initilizing........{RANK}/{WORLD_SIZE}')
             torch.distributed.init_process_group(
                 backend="sccl",
                 world_size=WORLD_SIZE,
                 rank=RANK,
-                timeout=timedelta(seconds=6000),
                 pg_options=options,
             )
+            logger.info('torch.distributed.init_process_group done.')
         else:
             logger.warning("torch.distributed is already initialized.")
 

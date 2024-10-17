@@ -269,7 +269,7 @@ def llama_w4a16_dequant(src_weight_file, dst_weight_file, bits, groupsize, dtype
 def weight_reorder(model_id, quantize, dtype):
     from loguru import logger
     import os
-    import dist
+    from text_generation_server.utils import dist
 
     reorder_path = f"{model_id}-reorder"
     if not os.path.exists(reorder_path) and dist.RANK == 0:
@@ -291,7 +291,7 @@ def weight_dequant(model_id, quantize, dtype):
     from loguru import logger
     from text_generation_server.utils.quantization import _get_quantizer_config
     import os
-    import dist
+    from text_generation_server.utils import dist
 
     quant_config = _get_quantizer_config(model_id, None)
 

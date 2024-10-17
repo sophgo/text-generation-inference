@@ -16,10 +16,8 @@ from text_generation_server.models.globals import set_adapter_to_index
 import soph_config
 from loguru import logger
 
-RANK = int(os.environ.get("OMPI_COMM_WORLD_RANK", "0"))
-WORLD_SIZE = int(os.environ.get("OMPI_COMM_WORLD_SIZE", "1"))
-os.environ["MASTER_ADDR"] = "127.0.0.1"
-os.environ["MASTER_PORT"] = "6000"
+RANK = int(os.environ.get("LOCAL_RANK", "0"))
+WORLD_SIZE = int(os.environ.get("LOCAL_WORLD_SIZE", "1"))
 
 log_file = f"{os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))}/run_local_{RANK}.log"
 if os.path.exists(log_file):
@@ -121,40 +119,44 @@ def test_whole_model(batches=1, model_id="llama", quantize=None):
     logger.info(f"Model id: {model_id}, Quantize: {quantize}, Batch: {batches}")
     model = default_llama_model(model_id, quantize)
     num_blocks = 1024
-    cache_manager = model.init_kv_cache(
-        num_blocks,
-        model.num_layers,
-        model.num_kv_heads,
-        model.head_size,
-        model.dtype,
-        model.device,
-    )
-    batch_pb = defatult_multi_batch_pb(batches)
-    next_batch = FlashCausalLMBatch.from_pb(
-        batch_pb, model.tokenizer, model.dtype, model.device
-    )
-
-    generated_text = {}
-    for i in range(DECODE_TOKEN_LEN):
-        os.environ['TOKEN_IDX'] = str(i)
-        generations, next_batch, (forward_ns, decode_ns) = model.generate_token(
-            next_batch
+    for i in range(2):
+        cache_manager = model.init_kv_cache(
+            num_blocks,
+            model.num_layers,
+            model.num_kv_heads,
+            model.head_size,
+            model.dtype,
+            model.device,
         )
-        for generation in generations:
-            if i == 0:
-                generated_text[generation.request_id] = " ".join(
-                    generation.prefill_tokens.texts
-                )
-            generated_text[generation.request_id] += generation.tokens.texts[0]
-        logger.info(f"generation: {generations}")
+        batch_pb = defatult_multi_batch_pb(batches)
+        next_batch = FlashCausalLMBatch.from_pb(
+            batch_pb, model.tokenizer, model.dtype, model.device
+        )
 
-    for key in generated_text.keys():
-        logger.info(f"rank: {RANK}, Batch {key}: {generated_text[key]}")
+        generated_text = {}
+        for i in range(DECODE_TOKEN_LEN):
+            os.environ['TOKEN_IDX'] = str(i)
+            generations, next_batch, (forward_ns, decode_ns) = model.generate_token(
+                next_batch
+            )
+            for generation in generations:
+                if i == 0:
+                    generated_text[generation.request_id] = " ".join(
+                        generation.prefill_tokens.texts
+                    )
+                generated_text[generation.request_id] += generation.tokens.texts[0]
+            logger.info(f"Token {i} {[g.tokens.texts[0] for g in generations]}")
 
-    del cache_manager
+        for key in generated_text.keys():
+            logger.info(f"rank: {RANK}, Batch {key}: {generated_text[key]}")
+
+        del cache_manager
+        logger.info(f"-----------------------------")
 
 
 if __name__ == "__main__":
-    test_whole_model(batches=1)# testllama 70b fp16
+    #test_whole_model(batches=16)# testllama 70b fp16
     # test_whole_model(batches=1, model_id="qwen")# test qwen 72b bf16
-    # test_whole_model(batches=16, model_id="qwen", quantize='gptq')# test qwen 72b w4a16
+    test_whole_model(batches=16, model_id="qwen", quantize='gptq')# test qwen 72b w4a16
+
+# DECODE_TOKEN_LEN=64 torchrun --nproc_per_node 2 --nnodes 1 server/tests/soph_test/test_whole_parallel.py
