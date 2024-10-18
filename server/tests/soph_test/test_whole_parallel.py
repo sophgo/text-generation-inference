@@ -8,21 +8,21 @@ WORLD_SIZE = int(os.environ.get("LOCAL_WORLD_SIZE", "1"))
 import sys, time
 from loguru import logger
 
-if WORLD_SIZE > 1 or True:
-    fmt = (
-        "<green>[Rank "+str(RANK)+"] {time:HH:mm:ss.SSS}</green> | "
-        "<level>{level: <8}</level> | "
-        "<cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> "
-        "- <level>{message}</level>"
-    )
-    config = {
-        "handlers": [
-            {"sink": sys.stderr, "format": fmt},
-        ],
-    }
-    logger.configure(**config)
+fmt = (
+    "<green>[Rank "+str(RANK)+"] {time:HH:mm:ss.SSS}</green> | "
+    "<level>{level: <8}</level> | "
+    "<cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> "
+    "- <level>{message}</level>"
+)
+config = {
+    "handlers": [
+        {"sink": sys.stderr, "format": fmt},
+    ],
+}
+logger.configure(**config)
 
 import torch
+import torch_tpu
 import torch.nn as nn
 import torch.nn.functional as F
 import torch.distributed
@@ -110,8 +110,7 @@ def default_pb_stop_parameters(max_new_tokens=100):
 
 def defatult_multi_batch_pb(num_request):
     questions = [
-        "test " * soph_config.CONTEXT_LEN,
-        # "What is Deep Learning?"
+        "What is Deep Learning?" + ' ?' * max(0, soph_config.CONTEXT_LEN - 6),
         # "What is TPU?",
         # "Consider a scenario where an autonomous vehicle must make an ethical decision between two unavoidable outcomes: saving the passengers inside the vehicle or protecting pedestrians. Discuss how a large language model (LLM) could be integrated into the vehicle's decision-making system to assist with ethical considerations. What are the potential benefits and limitations of relying on an LLM for such critical decisions?",
     ]*num_request
@@ -138,7 +137,17 @@ def test_whole_model(batches=1, model_id="llama", quantize=None):
     logger.info(f"Model id: {model_id}, Quantize: {quantize}, Batch: {batches}")
     model = default_llama_model(model_id, quantize)
     num_blocks = 4096+64
-    for loop_idx in range(2):
+
+    enable_profile = soph_config.ENABLE_PROFILE
+    book_keeping = soph_config.PROFILE_BOOK_KEEPING
+
+    for it in range(2):
+        if it > 0:
+            logger.info('Sleep for 2')
+            time.sleep(2)
+            max_record_num = int(1e6)
+            if enable_profile and RANK == 0:
+                torch.ops.my_ops.enable_profile(max_record_num, book_keeping)
         cache_manager = model.init_kv_cache(
             num_blocks,
             model.num_layers,
@@ -170,9 +179,13 @@ def test_whole_model(batches=1, model_id="llama", quantize=None):
                 generated_text[generation.request_id] += generation.tokens.texts[0]
             logger.info(f"Token {i} {[g.tokens.texts[0] for g in generations]}")
 
+        if enable_profile and RANK == 0 and it > 0:
+            #torch_tpu.tpu.optimer_utils.OpTimer_dump()
+            torch.ops.my_ops.disable_profile()
+
         for key in generated_text.keys():
             logger.info(f"rank: {RANK}, Batch {key}: {generated_text[key]}")
-        logger.warning(f'FTL: {time_list[0] / 1000**2}ms, TPS: {batches / np.mean(time_list[1:]) * 1000**3}')
+        logger.warning(f'FTL: {time_list[0] / 1000**2:.1f}ms, TPS: {batches / np.mean(time_list[1:]) * 1000**3:.1f}')
 
         del cache_manager
         time.sleep(5)

@@ -96,8 +96,7 @@ def default_pb_stop_parameters(max_new_tokens=100):
 
 def defatult_multi_batch_pb(num_request):
     questions = [
-        "test " * soph_config.CONTEXT_LEN,
-        # "What is Deep Learning?",
+        "What is Deep Learning?" + ' ?' * max(0, soph_config.CONTEXT_LEN - 6),
         # "What is TPU?",
         # "Consider a scenario where an autonomous vehicle must make an ethical decision between two unavoidable outcomes: saving the passengers inside the vehicle or protecting pedestrians. Discuss how a large language model (LLM) could be integrated into the vehicle's decision-making system to assist with ethical considerations. What are the potential benefits and limitations of relying on an LLM for such critical decisions?",
     ]*num_request
@@ -124,8 +123,15 @@ def test_whole_model(batches=1, model_id="llama2", model_path='/data', quantize=
     logger.info(f"Model id: {model_id}, Quantize: {quantize}, Batch: {batches}")
     model = default_llama_model(model_id, quantize, model_path)
 
-    for loop_idx in range(2):
-        num_blocks = 2048+64
+    enable_profile = soph_config.ENABLE_PROFILE
+    book_keeping = soph_config.PROFILE_BOOK_KEEPING
+
+    import torch_tpu
+    for it in range(2):
+        if it > 0:
+            time.sleep(2)
+            torch_tpu.tpu.optimer_utils.OpTimer_reset()
+        num_blocks = 2560
         cache_manager = model.init_kv_cache(
             num_blocks,
             model.num_layers,
@@ -155,11 +161,18 @@ def test_whole_model(batches=1, model_id="llama2", model_path='/data', quantize=
                         generation.prefill_tokens.texts
                     )
                 generated_text[generation.request_id] += generation.tokens.texts[0]
+            if enable_profile and it > 0 and i == 1:
+                max_record_num = int(1e6)
+                torch.ops.my_ops.enable_profile(max_record_num, book_keeping)
             logger.info(f"Token {i} {[g.tokens.texts[0] for g in generations]}")
+
+        if enable_profile and it > 0:
+            torch_tpu.tpu.optimer_utils.OpTimer_dump()
+            torch.ops.my_ops.disable_profile()
 
         for key in generated_text.keys():
             logger.info(f"rank: {RANK}, Batch {key}: {generated_text[key]}")
-        logger.warning(f'FTL: {time_list[0] / 1000**2}ms, TPS: {batches / np.mean(time_list[1:]) * 1000**3}')
+        logger.warning(f'FTL: {time_list[0] / 1000**2:.1f}ms, TPS: {batches / np.mean(time_list[1:]) * 1000**3:.1f}')
 
         del cache_manager
         time.sleep(5)

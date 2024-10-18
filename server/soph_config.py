@@ -15,6 +15,9 @@ TENSOR_DUMP_PATH = os.getenv("TENSOR_DUMP_PATH", "/workspace/dumped_tensors/")
 
 CONTEXT_LEN = int(os.getenv("CONTEXT_LEN", "6"))
 
+ENABLE_PROFILE = int(os.getenv("ENABLE_PROFILE", "0"))
+PROFILE_BOOK_KEEPING = int(os.getenv("PROFILE_BOOK_KEEPING", "1"))
+
 # some envs for PLD
 SKIP_H2D = os.getenv("SKIP_H2D", "OFF").upper() == "ON"
 USE_DUMMY_DATA = os.getenv("USE_DUMMY_DATA", "OFF").upper() == "ON"
