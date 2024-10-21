@@ -80,6 +80,8 @@ docker容器创建后将自动启动TGI服务，在服务启动成功后可向�
 
 ## 发送推理请求
 
+### 生成模式
+
 按如下格式向前文中映射的端口发送POST请求：
 
 ```shell
@@ -87,6 +89,32 @@ curl 127.0.0.1:8080/generate -X POST -d '{"inputs":"What is Deep Learning?","par
 ```
 
 其中，你可以设置最大生成token数量 `max_new_tokens`
+
+### Chat模式
+
+按如下格式向前文中映射的端口发送POST请求：
+
+```shell
+curl localhost:8080/v1/chat/completions \
+    -X POST \
+    -d '{
+  "model": "tgi",
+  "messages": [
+    {
+      "role": "system",
+      "content": "You are a helpful assistant."
+    },
+    {
+      "role": "user",
+      "content": "What is deep learning?"
+    }
+  ],
+  "stream": true,
+  "max_tokens": 20
+}' \
+    -H 'Content-Type: application/json'
+```
+
 
 ## 日志
 
