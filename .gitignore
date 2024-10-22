@@ -23,7 +23,6 @@ server/fbgemmm
 
 .direnv/
 .venv/
-<<<<<<< HEAD
 
 # Gaudi auto-generated files
 hl-smi_log*.txt
@@ -31,5 +30,9 @@ hl-smi_log*.txt
 out
 *swp*
 *.pt
+*tok*layer*
+core
+cdm_profile_data_dev*
+*.swp
 
 third-party/*

@@ -157,6 +157,9 @@ try:
     from text_generation_server.models.custom_modeling.flash_qwen2_modeling import (
         Qwen2ForCausalLM,
     )
+    from text_generation_server.models.custom_modeling.flash_qwen2moe_modeling import (
+        Qwen2moeForCausalLM,
+    )
     from text_generation_server.models.custom_modeling.flash_mistral_modeling import (
         FlashMistralForCausalLM,
     )
@@ -209,6 +212,9 @@ if SYSTEM == 'sophtpu':
         DeepseekV3Config,
     )
     #from text_generation_server.models.custom_modeling.llava_next import LlavaNextForConditionalGeneration
+    from text_generation_server.models.custom_modeling.soph_qwen2moe_modeling import (
+        Qwen2moeForCausalLM,
+    )
 
 if FLASH_ATTENTION:
     __all__.append(FlashCausalLM)
@@ -361,6 +367,11 @@ class ModelType(enum.Enum):
         "type": "qwen2",
         "name": "Qwen 2",
         "url": "https://huggingface.co/collections/Qwen/qwen2-6659360b33528ced941e557f",
+    }
+    QWEN2MOE = {
+        "type": "qwen2_moe",
+        "name": "Qwen 2 moe",
+        "url": "https://huggingface.co/Qwen/Qwen2-57B-A14B-Instruct",
     }
     QWEN2_VL = {
         "type": "qwen2_vl",
@@ -1461,6 +1472,29 @@ def get_model(
             )
         elif sharded:
             raise NotImplementedError(FLASH_ATT_ERROR_MESSAGE.format("Sharded Qwen2"))
+        else:
+            return CausalLM.fallback(
+                model_id,
+                revision,
+                quantize=quantize,
+                speculator=speculator,
+                dtype=dtype,
+                trust_remote_code=trust_remote_code,
+            )
+    if model_type == QWEN2MOE:
+        if FLASH_ATTENTION or SYSTEM == 'sophtpu':
+            return FlashCausalLM(
+                model_id=model_id,
+                model_class=Qwen2moeForCausalLM,
+                revision=revision,
+                quantize=quantize,
+                speculator=speculator,
+                dtype=dtype,
+                trust_remote_code=trust_remote_code,
+                lora_adapter_ids=lora_adapter_ids,
+            )
+        elif sharded:
+            raise NotImplementedError(FLASH_ATT_ERROR_MESSAGE.format("Sharded Qwen2moe"))
         else:
             return CausalLM.fallback(
                 model_id,

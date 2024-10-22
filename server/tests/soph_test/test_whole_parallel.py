@@ -13,8 +13,8 @@ parser.add_argument(
     "--model",
     type=str,
     required=True,
-    choices=["llama", "qwen", "qwen7b", "llama3", "llama3-8b", "deepseek_v2", "deepseek_v3"],
-    help="Model name to test (e.g., llama, qwen, qwen7b, llama3, llama3-8b, deepseek_v2, deepseek_v3)",
+    choices=["llama", "qwen", "qwen7b", "llama3", "llama3-8b", "qwen2moe", "deepseek_v2", "deepseek_v3"],
+    help="Model name to test (e.g., llama, qwen, qwen7b, llama3, llama3-8b, qwen2moe, deepseek_v2, deepseek_v3)",
 )
 parser.add_argument(
     "--quantize",
@@ -89,7 +89,10 @@ def default_llama_model(model, quantize, path):
         },
         "llama3-8b": {
             "gptq": {"model_id": "Meta-Llama-3-8B-Instruct-GPTQ-Int4", "dtype": "float16"},
-            "default": {"model_id": "Meta-Llama-3.1-8B", "dtype": "float16"}
+            "default": {"model_id": "Meta-Llama-3.1-8B", "dtype": "float16"}},
+        "qwen2moe": {
+            "gptq": {"model_id": "Qwen2-57B-A14B-Instruct","dtype": "bfloat16"},
+            "default": {"model_id": "Qwen2-57B-A14B-Instruct", "dtype": "bfloat16"}
         },
         "deepseek_v2": {
             "gptq": {"model_id": "DeepSeek-V2-Lite-chat", "dtype": "bfloat16"},

@@ -22,8 +22,8 @@ parser.add_argument(
     "--model",
     type=str,
     required=True,
-    choices=["llama", "qwen", "llama3", "deepseek_v2", "deepseek_v3"],
-    help="Model name to test (e.g., llama, qwen, llama3, deepseek_v2, deepseek_v3)",
+    choices=["llama", "qwen", "llama3", "qwen2moe", "deepseek_v2", "deepseek_v3"],
+    help="Model name to test (e.g., llama, qwen, llama3, qwen2moe, deepseek_v2, deepseek_v3)",
 )
 parser.add_argument(
     "--quantize",
@@ -62,8 +62,12 @@ def default_llama_model(model, quantize, path):
             "default": {"model_id": "Meta-Llama-3.1-8B", "dtype": "float16"},
         },
         "qwen": {
-            "gptq": {"model_id": "Qwen2-7B-Instruct-GPTQ-Int4", "dtype": "float16"},
-            "default": {"model_id": "Qwen2-7B", "dtype": "bfloat16"},
+            "gptq": {"model_id": "Qwen2-7B-Instruct-GPTQ-Int4","dtype": "bfloat16"},
+            "default": {"model_id": "Qwen2-7B-Instruct", "dtype": "bfloat16"}
+        },
+        "qwen2moe": {
+            "gptq": {"model_id": "Qwen2-57B-A14B-Instruct","dtype": "bfloat16"},
+            "default": {"model_id": "Qwen2-57B-A14B-Instruct", "dtype": "bfloat16"}
         },
         "deepseek_v2": {
             "gptq": {"model_id": "DeepSeek-V2-Lite-chat", "dtype": "bfloat16"},
@@ -75,9 +79,8 @@ def default_llama_model(model, quantize, path):
         },
     }
 
-    model_info = model_configs.get(model, {}).get(
-        quantize, model_configs.get(model, {}).get("default")
-    )
+
+    model_info = model_configs.get(model, {}).get(quantize, model_configs.get(model, {}).get("default"))
 
     if model_info is None:
         raise ValueError(f"Unsupported model or quantization: {model}, {quantize}")
@@ -129,9 +132,9 @@ def deepseek_chat_wrapper(question):
     res = f"<｜begin▁of▁sentence｜><｜User｜>{question}<｜Assistant｜>"
     return res
 
-CHAT_WRAPPER = {"llama": llama_chat_wrapper, "qwen": qwen_chat_wrapper, "llama3": llama_chat_wrapper,
+CHAT_WRAPPER = {"llama": llama_chat_wrapper, "qwen": qwen_chat_wrapper, "llama3": llama_chat_wrapper, "qwen2moe": qwen_chat_wrapper,
                 "deepseek_v2": deepseek_chat_wrapper, "deepseek_v3": deepseek_chat_wrapper}
-CHAT_WRAPPER_TOKEN_NUM = {"llama": 27, "qwen": 19, "llama3":27, "deepseek_v2":9, "deepseek_v3":9}
+CHAT_WRAPPER_TOKEN_NUM = {"llama": 27, "qwen": 19, "llama3":27, "qwen2moe": 19, "deepseek_v2":9, "deepseek_v3":9}
 
 
 def defatult_multi_batch_pb(num_request, mode="chat"):
