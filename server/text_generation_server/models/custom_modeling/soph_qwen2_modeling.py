@@ -248,13 +248,13 @@ class SophQwen2MLP(nn.Module):
 
     def forward(self, x, output, cu_seqlen_prefill):
         if self.quantized and cu_seqlen_prefill is None:
-            torch.ops.my_ops.a16_llama_mlp_forward(x,
-                                                   self.up_qweight, self.up_qzeros, self.up_scales,
-                                                   self.gate_qweight, self.gate_qzeros, self.gate_scales,
-                                                   self.down_qweight, self.down_qzeros, self.down_scales,
-                                                   self.groupsize,
-                                                   self.bits,
-                                                   output)
+            torch.ops.my_ops.llama_mlp_gptq_forward(x,
+                                                    self.up_qweight, self.up_qzeros, self.up_scales,
+                                                    self.gate_qweight, self.gate_qzeros, self.gate_scales,
+                                                    self.down_qweight, self.down_qzeros, self.down_scales,
+                                                    self.groupsize,
+                                                    self.bits,
+                                                    output)
         else:
             torch.ops.my_ops.llama_mlp_forward(x, self.up_weight, self.gate_weight, self.down_weight, output)
         if self.process_group.size() > 1:

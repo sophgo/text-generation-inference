@@ -132,20 +132,25 @@ def reorder_mm_weight(tensor):
     return tensor
 
 def reorder_mm_zeros(tensor):
-    tensor = tensor.view(dtype=torch.uint8)
+    tensor = tensor.view(dtype=torch.int8)
 
-    # Reshape and permute
-    tensor = tensor.reshape(tensor.shape[0] // 2, 2, -1)
-    tensor = tensor.permute(1, 0, 2)
+    # seperate low 4bit and high and convert to int8
+    low_4bits = tensor & 0xf
+    high_4_bits = (tensor >> 4) & 0xf
 
-    # Create output tensor
-    qzeros = torch.zeros((tensor.shape[1], tensor.shape[2] * 2), dtype=torch.uint8)
+    # concat low 4bit and high 4bit
+    flatten_tensor = torch.zeros(tensor.shape[0], tensor.shape[1] * 2, dtype=torch.int8)
+    flatten_tensor[:, ::2] = low_4bits
+    flatten_tensor[:, 1::2] = high_4_bits
 
-    # Vectorized operations
-    qzeros[:, ::2] = (tensor[0] & 0x0f) | ((tensor[1] & 0x0f) << 4)
-    qzeros[:, 1::2] = (tensor[0] & 0xf0) >> 4 | (tensor[1] & 0xf0)
+    # qzeros + 1 and transpose
+    flatten_tensor = (flatten_tensor + 1).t()
 
-    return qzeros.t().contiguous()
+    # convert int8 to int4
+    qzeros = torch.zeros(flatten_tensor.shape[0], flatten_tensor.shape[1] // 2, dtype=torch.uint8)
+    qzeros[:] = (flatten_tensor[:, ::2] & 0xf) | ((flatten_tensor[:, 1::2] & 0xf) << 4)
+
+    return qzeros
 
 def reorder_mm_scale(tensor, dtype=torch.float16):
     tensor = tensor.t().to(dtype).contiguous().view(dtype=torch.uint8)
@@ -164,42 +169,32 @@ def reorder_mlp_scales_up_gate(tensor, dtype=torch.float16):
     return tensor
 
 def reorder_mlp_qzeros_up_gate(tensor):
-    bits = 4
-    tensor = tensor.view(dtype=torch.uint8)
-
-    # Reshape and permute
-    tensor = tensor.reshape(tensor.shape[0] // 2, 2, -1)
-    tensor = tensor.permute(1, 0, 2)
-
-    # Create output tensor
-    qzeros = torch.zeros((tensor.shape[1], tensor.shape[2] * 2), dtype=torch.uint8)
-
-    # Vectorized operations
-    qzeros[:, ::2] = (tensor[0] & 0x0f) | ((tensor[1] & 0x0f) << 4)
-    qzeros[:, 1::2] = (tensor[0] & 0xf0) >> 4 | (tensor[1] & 0xf0)
-
-    return qzeros.t().contiguous()
+    return reorder_mm_zeros(tensor)
 
 def reorder_mlp_scales_down(tensor, dtype=torch.float16):
     tensor = tensor.to(dtype).contiguous()
     return tensor
 
 def reorder_mlp_qzeros_down(tensor):
-    bits = 4
-    tensor = tensor.view(dtype=torch.uint8)
+    tensor = tensor.view(dtype=torch.int8)
 
-    # Reshape and permute
-    tensor = tensor.reshape(tensor.shape[0] // 2, 2, -1)
-    tensor = tensor.permute(1, 0, 2)
+    # seperate low 4bit and high and convert to int8
+    low_4bits = tensor & 0xf
+    high_4_bits = (tensor >> 4) & 0xf
 
-    # Create output tensor
-    qzeros = torch.zeros((tensor.shape[1], tensor.shape[2] * 2), dtype=torch.uint8)
+    # concat low 4bit and high 4bit
+    flatten_tensor = torch.zeros(tensor.shape[0], tensor.shape[1] * 2, dtype=torch.int8)
+    flatten_tensor[:, ::2] = low_4bits
+    flatten_tensor[:, 1::2] = high_4_bits
 
-    # Vectorized operations
-    qzeros[:, ::2] = (tensor[0] & 0x0f) | ((tensor[1] & 0x0f) << 4)
-    qzeros[:, 1::2] = (tensor[0] & 0xf0) >> 4 | (tensor[1] & 0xf0)
+    # qzeros + 1 and transpose
+    flatten_tensor = flatten_tensor + 1
 
-    return qzeros.contiguous()
+    # convert int8 to int4
+    qzeros = torch.zeros(flatten_tensor.shape[0] // 2, flatten_tensor.shape[1], dtype=torch.uint8)
+    qzeros[:] = (flatten_tensor[::2, :] & 0xf) | ((flatten_tensor[1::2, :] & 0xf) << 4)
+
+    return qzeros
 
 def gptq_reorder_kernel(out_tensors: list, dtype, name, file):
     import re
