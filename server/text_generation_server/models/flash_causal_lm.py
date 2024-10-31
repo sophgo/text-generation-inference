@@ -414,7 +414,7 @@ class FlashCausalLMBatch(Batch):
 
         # Create tensors on device
         all_input_ids_tensor = torch.tensor(
-            all_input_ids_tensor, dtype=torch.int64, device=device
+            all_input_ids_tensor, dtype=torch.int32, device=device
         )
 
         top_n_tokens_tensor = torch.tensor(
@@ -2283,7 +2283,10 @@ class FlashCausalLM(Model):
 
         # GPU <-> CPU sync
         # next_token_logprobs = next_token_logprobs.tolist()
+        #t1 = time.time_ns()
         accepted_ids = accepted_ids.cpu()
+        #t2 = time.time_ns()
+        #print(f"t2 - t1 = {(t2 - t1)/1e6} ms")
         batch.input_lengths_tensor += accepted_ids
         next_token_ids = next_input_ids.tolist()
         accepted_ids = accepted_ids.tolist()
