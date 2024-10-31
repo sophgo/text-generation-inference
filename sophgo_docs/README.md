@@ -21,6 +21,13 @@ Copy the fold named fandol to /usr/share/fonts or ${HOME}/.fonts.
 
 If fandol exists in /usr/share/fonts, we can ignore this step.
 
+
+## Convert from README
+
+```shell
+pandoc --from=markdown --to=rst --output=sophogo_docs/source_zh/readme.rst README.md
+```
+
 ## Compilation
 
 ```shell

@@ -5,8 +5,6 @@ import os
 
 import importlib.util
 import soph_config
-if soph_config.USE_SOPHTPU:
-    import torch_tpu
 
 def is_ipex_available():
     return importlib.util.find_spec("intel_extension_for_pytorch") is not None

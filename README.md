@@ -1,8 +1,8 @@
-# 使用 SOPHON TPU 在 TGI 框架中推理 Llama2
+# 使用 SOPHON TPU 在 TGI 框架中 LLM 模型
 
 本项目在[TGI v2.2.0版本](https://github.com/huggingface/text-generation-inference/releases/tag/v2.2.0)上支持 Llama2 使用 Sophon TPU SG2260进行推理。
 
-目前支持 Llama2 7B/70B 单芯/多芯推理
+目前支持 Llama2 7B/70B，Qwen2 7B/72B 单芯/双芯推理
 
 ## Release 地址
 
@@ -61,7 +61,6 @@ docker run -td --restart always --name <CONTAINER_NAME> --shm-size 1g -p 8080:80
 
 说明：
 1. Cmodel模式下不需要映射device，但需要映射runtime目录
-2. `TPUTRAIN_CORE_NUM=<CORE_NUM>` 环境变量可以指定推理使用的TPU核数
 3. `CMODEL_FAST_EXEC=1` 环境变量可以指定是否用oneDNN加速Cmodel推理
 
 #### Device 推理
@@ -71,8 +70,7 @@ docker run -td --restart always --name <CONTAINER_NAME> --shm-size 1g -p 8080:80
 ```
 
 说明：
-1. Device推理时需要将device和runtime目录映射到docker容器内。`<X>`表示device ID，如果需要用到多个Device则需要将其全部映射到docker容器内
-2. `TPUTRAIN_CORE_NUM=<CORE_NUM>` 环境变量可以指定推理使用的TPU核数
+1. Device推理时需要将device和runtime目录映射到docker容器内。
 3. `SHARD_NUM` 表示使用并行推理的芯片数量，目前在llama2-7b上测试过单芯，在llama2-7b上测试过双芯
 
 

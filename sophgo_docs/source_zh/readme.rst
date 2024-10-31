@@ -1,11 +1,11 @@
-使用 SOPHON TPU 在 TGI 框架中推理 Llama2
-========================================
+使用 SOPHON TPU 在 TGI 框架中 LLM 模型
+======================================
 
 本项目在\ `TGI
-v1.4.3版本 <https://github.com/huggingface/text-generation-inference/releases/tag/v1.4.3>`__\ 上支持
+v2.2.0版本 <https://github.com/huggingface/text-generation-inference/releases/tag/v2.2.0>`__\ 上支持
 Llama2 使用 Sophon TPU SG2260进行推理。
 
-目前支持 Llama2 7B/70B 单芯/多芯推理
+目前支持 Llama2 7B/70B，Qwen2 7B/72B 单芯/双芯推理
 
 Release 地址
 ------------
@@ -47,7 +47,7 @@ Docker环境
 
 .. code:: shell
 
-   docker build -t soph_tgi:0.1-slim -f Dockerfile_sophon_slim .
+   docker build -t soph_tgi:0.2-slim -f Dockerfile_sophon_slim .
 
 Runtime环境
 ~~~~~~~~~~~
@@ -70,10 +70,9 @@ Cmodel 推理
 
 .. code:: shell
 
-   docker run -td --restart always --name <CONTAINER_NAME> --shm-size 1g -p 8080:80 -v <DATA_PATH>:/data/llama-2-7b-chat-hf -v /opt/tpuv7:/opt/tpuv7 sophon_tgi:0.1-slim --model-id /data/llama-2-7b-chat-hf
+   docker run -td --restart always --name <CONTAINER_NAME> --shm-size 1g -p 8080:80 -v <DATA_PATH>:/data/llama-2-7b-chat-hf -v /opt/tpuv7:/opt/tpuv7 sophon_tgi:0.2-slim --model-id /data/llama-2-7b-chat-hf
 
-说明： 1. Cmodel模式下不需要映射device，但需要映射runtime目录 2.
-``TPUTRAIN_CORE_NUM=<CORE_NUM>`` 环境变量可以指定推理使用的TPU核数 3.
+说明： 1. Cmodel模式下不需要映射device，但需要映射runtime目录 3.
 ``CMODEL_FAST_EXEC=1`` 环境变量可以指定是否用oneDNN加速Cmodel推理
 
 Device 推理
@@ -81,21 +80,11 @@ Device 推理
 
 .. code:: shell
 
-   docker run -td --restart always --name <CONTAINER_NAME> --shm-size 1g -p 8080:80 -v /dev/:/dev/ -v <DATA_PATH>:/data -v /opt/tpuv7:/opt/tpuv7 sophon_tgi:0.1 --model-id /data/llama-2-7b-chat-hf
+   docker run -td --restart always --name <CONTAINER_NAME> --shm-size 1g -p 8080:80 -v /dev/:/dev/  -v <DATA_PATH>:/data -v /opt/tpuv7:/opt/tpuv7 sophon_tgi:0.2-slim --model-id /data/llama-2-7b-chat-hf --num-shard <SHARD_NUM>
 
-说明： 1.
-Device推理时需要将device和runtime目录映射到docker容器内。\ ``<X>``\ 表示device
-ID，如果需要用到多个Device则需要将其全部映射到docker容器内 2.
-``TPUTRAIN_CORE_NUM=<CORE_NUM>`` 环境变量可以指定推理使用的TPU核数
-
-免安装runtime方式
-^^^^^^^^^^^^^^^^^
-
-解压runtime压缩包并映射到docker容器中
-
-.. code:: shell
-
-   docker run -td --restart always --name <CONTAINER_NAME> --shm-size 1g -p 8080:80 --device /etc/sg-sophon-drv-<X>:/etc/sg-sophon-drv-<X> -v <DATA_PATH>:/data -v $(realpath tpuv7-runtime-emulator-onednn_0.1.0_x86_64/opt/tpuv7/tpuv7-runtime-emulator-onednn_0.1.0/):/opt/tpuv7/tpuv7-current sophon_tgi:0.1 --model-id /data/llama-2-7b-chat-hf
+说明： 1. Device推理时需要将device和runtime目录映射到docker容器内。 3.
+``SHARD_NUM``
+表示使用并行推理的芯片数量，目前在llama2-7b上测试过单芯，在llama2-7b上测试过双芯
 
 docker容器创建后将自动启动TGI服务，在服务启动成功后可向服务器发送POST请求
 
@@ -103,7 +92,7 @@ docker容器创建后将自动启动TGI服务，在服务启动成功后可向�
 ------------
 
 生成模式
-~~~~~~~
+~~~~~~~~
 
 按如下格式向前文中映射的端口发送POST请求：
 
@@ -113,33 +102,31 @@ docker容器创建后将自动启动TGI服务，在服务启动成功后可向�
 
 其中，你可以设置最大生成token数量 ``max_new_tokens``
 
-
 Chat模式
-~~~~~~~
+~~~~~~~~
 
 按如下格式向前文中映射的端口发送POST请求：
 
 .. code:: shell
 
    curl localhost:8080/v1/chat/completions \
-      -X POST \
-      -d '{
-   "model": "tgi",
-   "messages": [
-      {
+       -X POST \
+       -d '{
+     "model": "tgi",
+     "messages": [
+       {
          "role": "system",
          "content": "You are a helpful assistant."
-      },
-      {
+       },
+       {
          "role": "user",
          "content": "What is deep learning?"
-      }
-   ],
-   "stream": true,
-   "max_tokens": 20
+       }
+     ],
+     "stream": true,
+     "max_tokens": 20
    }' \
-      -H 'Content-Type: application/json'
-
+       -H 'Content-Type: application/json'
 
 日志
 ----
