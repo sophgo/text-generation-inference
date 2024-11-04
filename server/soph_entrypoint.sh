@@ -37,17 +37,17 @@ parse_params() {
 
 parse_params "$@"
 
-tokenizer_exit=0
+tokenizer_exist=0
 model_id=''
 if [[ -n "${params[--tokenizer-config-path]}" ]]; then
-    tokenizer_exit=1
+    tokenizer_exist=1
 fi
 if [[ -n "${params[--model-id]}" ]]; then
     model_id="${params[--model-id]}"
 fi
 
 extra_args=''
-if [[ $tokenizer_exit -eq 0 ]]; then
+if [[ $tokenizer_exist -eq 0 ]]; then
     jq --arg template "$chat_template" '. + {chat_template: $template}' "$model_id/tokenizer_config.json" > "$model_id/tokenizer_config.fix_chat.json"
     extra_args="--tokenizer-config-path=$model_id/tokenizer_config.fix_chat.json"
 fi
