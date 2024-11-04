@@ -2234,6 +2234,12 @@ class FlashCausalLM(Model):
                 ] = next_input_ids[cu_accepted_ids[i] : cu_accepted_ids[i + 1]]
             cumulative_length += input_length
 
+        else:
+            torch.ops.my_ops.tgi_input_ids_update_decode_phase(
+                        batch.all_input_ids_tensor,
+                        next_input_ids,
+                        batch.input_lengths,
+                        1)
         # If the device support triton, we can use a fused kernel
         if has_triton():
             copy_next_input_ids_inplace(
