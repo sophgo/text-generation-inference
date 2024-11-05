@@ -3,7 +3,8 @@ import torch.nn as nn
 import torch.nn.functional as F
 import torch.distributed
 import logging
-import os
+import os, time
+import numpy as np
 
 # import sccl
 import sys
@@ -95,7 +96,8 @@ def default_pb_stop_parameters(max_new_tokens=100):
 
 def defatult_multi_batch_pb(num_request):
     questions = [
-        "What is Deep Learning?",
+        "test " * soph_config.CONTEXT_LEN,
+        # "What is Deep Learning?",
         # "What is TPU?",
         # "Consider a scenario where an autonomous vehicle must make an ethical decision between two unavoidable outcomes: saving the passengers inside the vehicle or protecting pedestrians. Discuss how a large language model (LLM) could be integrated into the vehicle's decision-making system to assist with ethical considerations. What are the potential benefits and limitations of relying on an LLM for such critical decisions?",
     ]*num_request
@@ -109,7 +111,7 @@ def defatult_multi_batch_pb(num_request):
                     chunks=[generate_pb2.InputChunk(text=questions[i])]
                 ),
                 prefill_logprobs=True,
-                truncate=32,
+                truncate=soph_config.CONTEXT_LEN,
                 parameters=default_pb_parameters(),
                 stopping_parameters=default_pb_stop_parameters(DECODE_TOKEN_LEN),
             )
@@ -122,8 +124,8 @@ def test_whole_model(batches=1, model_id="llama2", model_path='/data', quantize=
     logger.info(f"Model id: {model_id}, Quantize: {quantize}, Batch: {batches}")
     model = default_llama_model(model_id, quantize, model_path)
 
-    for i in range(2):
-        num_blocks = 1024
+    for loop_idx in range(2):
+        num_blocks = 2048+64
         cache_manager = model.init_kv_cache(
             num_blocks,
             model.num_layers,
@@ -138,11 +140,15 @@ def test_whole_model(batches=1, model_id="llama2", model_path='/data', quantize=
         )
 
         generated_text = {}
+        time_list = []
         for i in range(DECODE_TOKEN_LEN):
             os.environ['TOKEN_IDX'] = str(i)
+            generate_start = time.time_ns()
             generations, next_batch, (forward_ns, decode_ns) = model.generate_token(
                 next_batch
             )
+            generate_end = time.time_ns()
+            time_list.append(generate_end - generate_start)
             for generation in generations:
                 if i == 0:
                     generated_text[generation.request_id] = " ".join(
@@ -153,8 +159,11 @@ def test_whole_model(batches=1, model_id="llama2", model_path='/data', quantize=
 
         for key in generated_text.keys():
             logger.info(f"rank: {RANK}, Batch {key}: {generated_text[key]}")
+        logger.warning(f'FTL: {time_list[0] / 1000**2}ms, TPS: {batches / np.mean(time_list[1:]) * 1000**3}')
 
         del cache_manager
+        time.sleep(5)
+        logger.info(f"-----------------------------")
 
 def main():
     parser = argparse.ArgumentParser()

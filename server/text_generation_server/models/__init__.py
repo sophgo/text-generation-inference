@@ -666,7 +666,7 @@ def get_model(
     if SYSTEM == 'sophtpu' and quantize:
         reorder_id = weight_reorder(model_id, quantize, dtype)
         dequant_id = weight_dequant(model_id, quantize, dtype)
-        logger.error(f'{dequant_id=}, {reorder_id=}')
+        logger.info(f'{dequant_id=}, {reorder_id=}')
         if reorder_id:
             model_id = reorder_id
         if dequant_id:

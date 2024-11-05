@@ -13,6 +13,8 @@ DEBUG_HIDDEN_LAYERS = int(os.getenv("DEBUG_HIDDEN_LAYERS", "1"))
 TENSOR_DUMP = os.getenv("TENSOR_DUMP", "OFF").upper() == "ON"
 TENSOR_DUMP_PATH = os.getenv("TENSOR_DUMP_PATH", "/workspace/dumped_tensors/")
 
+CONTEXT_LEN = int(os.getenv("CONTEXT_LEN", "6"))
+
 # some envs for PLD
 SKIP_H2D = os.getenv("SKIP_H2D", "OFF").upper() == "ON"
 USE_DUMMY_DATA = os.getenv("USE_DUMMY_DATA", "OFF").upper() == "ON"

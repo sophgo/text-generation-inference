@@ -175,7 +175,7 @@ class Qwen2Attention(torch.nn.Module):
         attention_output,
     ):
         if self.quantized and cu_seqlen_prefill is not None:
-            qkv = self.query_key_value_dequant(hidden_states)
+            qkv = self.query_key_value_dequant(hidden_states, output=attention_output[0])
         elif self.quantized:
             qkv = self.query_key_value(hidden_states, output=attention_output[0])
         else:
@@ -210,7 +210,7 @@ class Qwen2Attention(torch.nn.Module):
                                              block_tables.size(1), max_s, block_size, self.softmax_scale, 3)
 
         if self.quantized and cu_seqlen_prefill is not None: #quantized prefill
-            out = self.o_proj_dequant(attention_output[1].view(-1, self.num_heads * self.head_size))
+            out = self.o_proj_dequant(attention_output[1].view(-1, self.num_heads * self.head_size), output=attention_output[2])
         elif self.quantized: #quantized decode
             out = self.o_proj(attention_output[1].view(-1, self.num_heads * self.head_size), output=attention_output[2])
         else: #normal
@@ -368,6 +368,10 @@ class Qwen2Model(torch.nn.Module):
             device=weights.device,
         )
 
+        self.mlp_buffer  = None
+        self.attn_buffer = None
+        self.rms_buffer  = None
+
     def forward(
         self,
         input_ids: torch.Tensor,
@@ -386,13 +390,17 @@ class Qwen2Model(torch.nn.Module):
         default_device = hidden_states.device
         default_dtype = hidden_states.dtype
         residual = None
-        mlp_buffer = torch.empty_like(hidden_states)
-       # {MM-QKV output, Attention output, Attention_FC output}
-        attn_buffer = []
-        attn_buffer.append(hidden_states.new_empty(hidden_states.shape[0], (self.num_heads + 2 * self.num_key_value_heads) * self.head_size))
-        attn_buffer.append(hidden_states.new_empty((hidden_states.shape[0], self.num_heads, self.head_size)))
-        attn_buffer.append(torch.empty_like(hidden_states))
-        rms_buffer = torch.empty_like(hidden_states)
+        if self.mlp_buffer is None or hidden_states.shape[0] != self.mlp_buffer.shape[0]:
+            self.mlp_buffer = torch.empty_like(hidden_states)
+        # {MM-QKV output, Attention output, Attention_FC output}
+            self.attn_buffer = []
+            self.attn_buffer.append(hidden_states.new_empty(hidden_states.shape[0], (self.num_heads + 2 * self.num_key_value_heads) * self.head_size))
+            self.attn_buffer.append(hidden_states.new_empty((hidden_states.shape[0], self.num_heads, self.head_size)))
+            self.attn_buffer.append(torch.empty_like(hidden_states))
+            self.rms_buffer = torch.empty_like(hidden_states)
+        mlp_buffer = self.mlp_buffer
+        rms_buffer = self.rms_buffer
+        attn_buffer = self.attn_buffer
 
         # Get rotary cos and sin for this forward
         # Avoid to index in each layer

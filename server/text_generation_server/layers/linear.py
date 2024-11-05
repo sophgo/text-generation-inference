@@ -40,8 +40,9 @@ class FastLinear(torch.nn.Module):
             bias = None
         return cls(weight, bias)
 
-    def forward(self, input: torch.Tensor) -> torch.Tensor:
-        return F.linear(input, self.weight, self.bias)
+    def forward(self, input: torch.Tensor, **kwargs) -> torch.Tensor:
+        output = kwargs.get('output', None)
+        return F.linear(input, self.weight, self.bias,out=output)
 
 
 class FastLinearROCm(torch.nn.Module):

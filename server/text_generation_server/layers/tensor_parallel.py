@@ -84,6 +84,9 @@ class TensorParallelHead(SuperLayer):
                 world_out = input.new_empty(1, out_dim * world_size)
                 local_out = input.new_empty(1, out_dim)
                 gather_input = local_out
+            elif SYSTEM == 'sophtpu':
+                gather_input = input.new_empty(input.shape[0], out_dim)
+                local_out = gather_input
             else:
                 world_out = input.new_empty(out_dim * world_size, input.shape[0])
                 gather_input = input.new_empty(out_dim, input.shape[0])

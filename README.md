@@ -37,6 +37,8 @@ bunzip2 -c docker-soph_tgi-\<TAG\>.tar.bz2 | docker load
 
 #### 手动编译 docker 镜像
 
+如有需要可以手动编译docker镜像
+
 ```shell
 docker build -t soph_tgi:0.2-slim -f Dockerfile_sophon_slim .
 ```
@@ -48,7 +50,10 @@ SOPHGO官网或者FTP服务器下载tpuv7_runtime安装包，并根据其中《T
 下面同样提供了免安装版本，参考 《启动 Llama2 推理服务》章节
 
 
-## 启动 Llama2 推理服务
+## 部署 Llama2 推理服务
+
+如果运行单测或者性能测试，请参考《单测/性能测试》
+
 ### docker 启动 Llama2 推理服务
 
 docker 启动 Llama2 推理服务，将`模型权重`、`运行时目录`和`device`映射到docker容器中
@@ -128,3 +133,72 @@ docker exec <CONTAINER_NAME> tail -f logs/sophlog_0.log
 GitHub项目地址：https://github.com/sophgo/sophon-tgi （**GitHub代码仓暂不可用**，请移步 Gerrit 仓库 `	text-generation-inference`）
 
 
+## 单测/性能测试
+
+目前提供简单的python单测脚本测试模型推理性能，该模式需要交互模式进入docker容器后在容器内执行
+
+单测脚本将会给出两次`FTL`和`TPS`性能数据，第一次为`Warmup`，第二次为真实推理性能
+
+### SC11板卡配置
+
+`BM1690`芯片中有一部分给多媒体的DDR内存可以用于`TPU`，需要修改板卡配置才可以运行`Llama2-70b/Qwen2-72b`模型
+
+驱动安装成功后在`/lib/firmware/tpuv7/`目录下会有`sc11_config.ini`和`sc11_config_chip2.ini`两个文件，修改如下字段：
+
+```shell
+share-mem-start=0x1e0000000
+share-mem-size=0x1e20000000
+```
+
+修改完成后重启机器
+
+### 启动docker容器
+
+```shell
+docker run --privileged -itd --name <CONTAINER_NAME> --shm-size 1g --entrypoint bash -v /dev/:/dev/ -v /opt/tpuv7/tpuv7-runtime_0.1.0/:/opt/tpuv7/tpuv7-current -v <DATA_PATH>:/data soph_tgi:0.2-slim
+```
+
+### 初始化环境
+
+```shell
+docker exec -it <CONTAINER_NAME> bash
+```
+
+```shell
+cd /usr/src/server
+```
+
+进入docker容器，进入`/usr/src/server`目录
+
+
+### 测试Llama2-7b/Qwen2-7b模型推理性能
+
+#### 测试Llama2-7b推理性能
+
+```python
+CONTEXT_LEN=4096 DECODE_TOKEN_LEN=32 python3 tests/soph_test/test_whole_model.py --model llama --quantize gptq --batch 8
+```
+
+#### Qwen2-7b推理性能
+
+```python
+CONTEXT_LEN=4096 DECODE_TOKEN_LEN=32 python3 tests/soph_test/test_whole_model.py --model qwen --quantize gptq --batch 8
+```
+
+> 可通过`CONTEXT_LEN`指定上下文长度，通过`DECODE_TOKEN_LEN`指定最大生成的token数量。
+
+### 测试Llama2-70b/Qwen2-72b模型推理性能
+
+#### 测试Llama2-70b推理性能
+
+```python
+CONTEXT_LEN=1024 DECODE_TOKEN_LEN=32 torchrun --nproc_per_node 2 --nnodes 1 tests/soph_test/test_whole_parallel.py --model llama --batch 16
+```
+
+#### Qwen2-72b推理性能
+
+```python
+CONTEXT_LEN=1024 DECODE_TOKEN_LEN=32 torchrun --nproc_per_node 2 --nnodes 1 tests/soph_test/test_whole_parallel.py --model qwen --quantize gptq --batch 16
+```
+
+> 可通过`CONTEXT_LEN`指定上下文长度，通过`DECODE_TOKEN_LEN`指定最大生成的token数量。
