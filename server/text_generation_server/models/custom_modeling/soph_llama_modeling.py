@@ -569,7 +569,9 @@ class FlashLlamaModel(torch.nn.Module):
             base=config.rope_theta,
             device=weights.device,
         )
-
+        self.mlp_buffer  = None
+        self.attn_buffer = None
+        self.rms_buffer  = None
     def forward(
         self,
         inputs_embeds: torch.Tensor,
@@ -588,14 +590,17 @@ class FlashLlamaModel(torch.nn.Module):
         default_device = inputs_embeds.device
         default_dtype = inputs_embeds.dtype
         residual = None
-        mlp_buffer = torch.empty_like(inputs_embeds)
-        attn_buffer = []
-        attn_buffer.append(inputs_embeds.new_empty(inputs_embeds.shape[0], (self.num_heads + 2 * self.num_key_value_heads) * self.head_size))
-        attn_buffer.append(inputs_embeds.new_empty((inputs_embeds.shape[0], self.num_heads, self.head_size)))
-        attn_buffer.append(torch.empty_like(inputs_embeds))
-        rms_buffer = torch.empty_like(inputs_embeds)
+        if self.mlp_buffer is None or inputs_embeds.shape[0] != self.mlp_buffer.shape[0]:
+            self.mlp_buffer = torch.empty_like(inputs_embeds)
+            self.attn_buffer = []
+            self.attn_buffer.append(inputs_embeds.new_empty(inputs_embeds.shape[0], (self.num_heads + 2 * self.num_key_value_heads) * self.head_size))
+            self.attn_buffer.append(inputs_embeds.new_empty((inputs_embeds.shape[0], self.num_heads, self.head_size)))
+            self.attn_buffer.append(torch.empty_like(inputs_embeds))
+            self.rms_buffer = torch.empty_like(inputs_embeds)
+        mlp_buffer = self.mlp_buffer 
+        rms_buffer = self.rms_buffer
+        attn_buffer = self.attn_buffer
         hidden_states = inputs_embeds
-
         # Get rotary cos and sin for this forward
         # Avoid to index in each layer
         cos, sin = self.rotary_emb.get_cos_sin(

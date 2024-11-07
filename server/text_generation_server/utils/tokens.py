@@ -333,6 +333,8 @@ class HeterogeneousNextTokenChooser:
         self.fsm_grammar_states = fsm_grammar_states
         self.grammars = grammars
         self.grammar_types = grammar_types
+        self.next_ids     = None
+        self.accepted_ids =  None
 
     def __call__(
         self,
@@ -353,8 +355,9 @@ class HeterogeneousNextTokenChooser:
             B = scores.shape[0]
             S = 1
             scores = scores.view(B, S, -1)
-
-        next_ids = torch.zeros((B, S), device=scores.device, dtype=torch.int if scores.device.type == 'tpu' else torch.long)
+        if self.next_ids is None or B != self.next_ids.shape[0] or S != self.next_ids.shape[1]:
+            self.next_ids = torch.zeros((B, S), device=scores.device, dtype=torch.long if scores.device.type != 'tpu' else torch.int32)
+        next_ids = self.next_ids
 
         for j in range(S):
             _scores = scores[:, j]
@@ -407,7 +410,9 @@ class HeterogeneousNextTokenChooser:
             if speculative_scores is not None:
                 speculative_scores = speculative_scores[indices + accepted_ids - 1]
         else:
-            accepted_ids = torch.ones_like(next_ids)
+            if self.accepted_ids is None or self.accepted_ids.shape[0] != next_ids.shape[0]:
+                self.accepted_ids = torch.ones_like(next_ids)
+            accepted_ids = self.accepted_ids
         #     logprobs = alllogprobs
 
         # if next_ids.dtype != torch.int64:
