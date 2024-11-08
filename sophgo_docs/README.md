@@ -25,7 +25,7 @@ If fandol exists in /usr/share/fonts, we can ignore this step.
 ## Convert from README
 
 ```shell
-pandoc --from=markdown --to=rst --output=sophogo_docs/source_zh/readme.rst README.md
+pandoc --from=markdown --to=rst --output=sophgo_docs/source_zh/readme.rst README.md
 ```
 
 ## Compilation
