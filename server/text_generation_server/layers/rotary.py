@@ -42,6 +42,8 @@ class PositionRotaryEmbedding(nn.Module):
         self._sin_k_cached = None
         self.scaling_factor = scaling_factor
         self.dynamic_args = None
+        self.cos_out = None
+        self.sin_out = None
 
     def forward(
         self,
@@ -278,12 +280,15 @@ class PositionRotaryEmbedding(nn.Module):
             dtype = torch.float32
 
         self._update_cos_sin_cache(dtype, position_ids.device, max_s)
+        if self.cos_out is None or self.cos_out.shape[0] != position_ids.shape[0]:
+            self.cos_out = torch.empty((position_ids.shape[0], self._cos_cached.shape[1]), dtype = self._cos_cached.dtype, device = self._cos_cached.device)
+            self.sin_out = torch.empty((position_ids.shape[0], self._cos_cached.shape[1]), dtype = self._cos_cached.dtype, device = self._cos_cached.device)
 
-        cos = torch.index_select(self._cos_cached, 0, position_ids)
-        sin = torch.index_select(self._sin_cached, 0, position_ids)
+        torch.index_select(self._cos_cached, 0, position_ids, out = self.cos_out)
+        torch.index_select(self._sin_cached, 0, position_ids, out = self.sin_out)
 
         # Note: this unsqueeze is not necessary on RoCm + VLLM ROPE implementation, but we leave it as is to avoid yet an other controlflow.
-        return cos.unsqueeze(1), sin.unsqueeze(1)
+        return self.cos_out.unsqueeze(1), self.sin_out.unsqueeze(1)
 
 
 class SuRotaryEmbedding(PositionRotaryEmbedding):
