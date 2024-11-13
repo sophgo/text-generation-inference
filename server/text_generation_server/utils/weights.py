@@ -243,6 +243,26 @@ class Weights:
         rank = self.process_group.rank()
 
         size = slice_.get_shape()[dim]
+        name_flags = tensor_name.split('.')
+        do_resize = name_flags[-1] in ("qweight", "qzeros", "scales") and name_flags[-2] in ("up_proj", "gate_proj", "down_proj")
+        n_pad = -1
+        n_align = -1
+        if do_resize:
+            i_wzs = ("qweight", "qzeros", "scales").index(name_flags[-1])
+            i_ugd = ("up_proj", "gate_proj", "down_proj").index(name_flags[-2])
+            if i_ugd == 2: # down
+                if i_wzs == 2: # scale
+                    n_align = world_size*2
+                else:
+                    n_align = world_size
+            else:
+                n_align = world_size*256
+        
+            if n_align > 0:
+                new_size = (size + n_align -1)//n_align*n_align
+                n_pad = new_size - size
+                if n_pad>0:
+                    size = new_size
         block_size = (size + world_size - 1) // world_size
 
         random_large_tensors = os.getenv('RANDOM_WEIGHTS')
@@ -259,12 +279,24 @@ class Weights:
         start = rank * block_size
         stop = (rank + 1) * block_size
 
-        if dim == 0:
-            tensor = slice_[start:stop]
-        elif dim == 1:
-            tensor = slice_[:, start:stop]
+        if rank == world_size - 1:
+            if dim == 0:
+                tensor = slice_[start:]
+                if n_pad > 0:
+                    tensor = torch.nn.functional.pad(tensor, (0,0,0,n_pad), 'constant', 0).contiguous()
+            elif dim == 1:
+                tensor = slice_[:, start:]
+                if n_pad > 0:
+                    tensor = torch.nn.functional.pad(tensor, (0,n_pad,0,0), 'constant', 0).contiguous()
+            else:
+                raise NotImplementedError("Let's make that generic when needed")
         else:
-            raise NotImplementedError("Let's make that generic when needed")
+            if dim == 0:
+                tensor = slice_[start:stop]
+            elif dim == 1:
+                tensor = slice_[:, start:stop]
+            else:
+                raise NotImplementedError("Let's make that generic when needed")
         # Special case for gptq which shouldn't convert
         # u4 which are disguised as int32. exl2 uses int16.
         # FP8 uses torch.float8_e4m3fn.
@@ -284,9 +316,9 @@ class Weights:
         slice_ = f.get_slice(tensor_name)
         world_size = self.process_group.size()
         size = slice_.get_shape()[dim]
-        assert (
-            size % world_size == 0
-        ), f"The choosen size {size} is not compatible with sharding on {world_size} shards"
+        #assert (
+        #    size % world_size == 0
+        #), f"The choosen size {size} is not compatible with sharding on {world_size} shards"
         return self.get_partial_sharded(
             tensor_name, dim, to_device=to_device, to_dtype=to_dtype
         )
@@ -330,12 +362,20 @@ class Weights:
             shard_block_size = block_size // world_size
             start = rank * shard_block_size
             stop = (rank + 1) * shard_block_size
-            if dim == 0:
-                tensor = slice_[block_offset + start : block_offset + stop]
-            elif dim == 1:
-                tensor = slice_[:, block_offset + start : block_offset + stop]
+            if rank == world_size - 1:
+                if dim == 0:
+                    tensor = slice_[block_offset + start : ]
+                elif dim == 1:
+                    tensor = slice_[:, block_offset + start : ]
+                else:
+                    raise NotImplementedError("Currently only dim=0 or dim=1 is supported")
             else:
-                raise NotImplementedError("Currently only dim=0 or dim=1 is supported")
+                if dim == 0:
+                    tensor = slice_[block_offset + start : block_offset + stop]
+                elif dim == 1:
+                    tensor = slice_[:, block_offset + start : block_offset + stop]
+                else:
+                    raise NotImplementedError("Currently only dim=0 or dim=1 is supported")
             tensors.append(tensor)
             block_offset += block_size
         tensor = torch.cat(tensors, dim=dim)
@@ -395,12 +435,20 @@ class Weights:
         block_size = var.size()[dim] // world_size
         start = rank * block_size
         stop = (rank + 1) * block_size
-        if dim == 0:
-            tensor = var[start:stop]
-        elif dim == 1:
-            tensor = var[:, start:stop]
+        if rank == world_size - 1:
+            if dim == 0:
+                tensor = var[start:]
+            elif dim == 1:
+                tensor = var[:, start:]
+            else:
+                raise NotImplementedError("Let's make that generic when needed")
         else:
-            raise NotImplementedError("Let's make that generic when needed")
+            if dim == 0:
+                tensor = var[start:stop]
+            elif dim == 1:
+                tensor = var[:, start:stop]
+            else:
+                raise NotImplementedError("Let's make that generic when needed")
         tensor = tensor.to(dtype=self.dtype)
         tensor = tensor.to(device=self.device)
         return tensor
