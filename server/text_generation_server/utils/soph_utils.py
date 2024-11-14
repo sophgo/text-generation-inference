@@ -164,6 +164,14 @@ def reorder_mlp_qweight(tensor):
     tensor = tensor.t().contiguous().view(dtype=torch.uint8)
     return tensor
 
+def reorder_mlp_qweight_down(tensor, groupsize):
+    # Transpose it into byte-wise shape of r/groupsize, c, groupsize
+    groupsize //= torch.iinfo(tensor.dtype).bits // 8
+    r, c = tensor.shape
+    tensor = tensor.view(-1, groupsize, c).permute(0, 2, 1).contiguous()
+    tensor = tensor.view(-1, c * groupsize).view(dtype=torch.uint8)
+    return tensor
+
 def reorder_mlp_scales_up_gate(tensor, dtype=torch.float16):
     tensor = tensor.to(dtype).t().contiguous()
     return tensor
@@ -196,7 +204,7 @@ def reorder_mlp_qzeros_down(tensor):
 
     return qzeros
 
-def gptq_reorder_kernel(out_tensors: list, dtype, name, file):
+def gptq_reorder_kernel(out_tensors: list, dtype, name, file, groupsize):
     import re
     tensor = file.get_tensor(name)
     if re.match('.*\.self_attn.*\.qweight$', name):
@@ -207,6 +215,8 @@ def gptq_reorder_kernel(out_tensors: list, dtype, name, file):
         tensor = reorder_mm_zeros(tensor)
     elif re.match('.*\.self_attn.*\.bias$', name):
         tensor = reorder_mm_bias(tensor, dtype)
+    elif re.match('.*\.mlp\.down_proj\.qweight$', name):
+        tensor = reorder_mlp_qweight_down(tensor, groupsize)
     elif re.match('.*\.mlp.*\.qweight$', name):
         tensor = reorder_mlp_qweight(tensor)
     elif re.match('.*\.mlp\.(up|gate)_proj\.qzeros$', name):
@@ -221,13 +231,13 @@ def gptq_reorder_kernel(out_tensors: list, dtype, name, file):
         tensor = tensor.to(dtype)
     out_tensors[name] = tensor
 
-def llama_w4a16_reorder(src_weight_file, dst_weight_file, dtype):
+def llama_w4a16_reorder(src_weight_file, dst_weight_file, groupsize, dtype):
     from safetensors import safe_open
     from safetensors.torch import save_file
     new_tensors = {}
     with safe_open(src_weight_file, framework="pt", device="cpu") as f:
         with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
-            futures = [executor.submit(gptq_reorder_kernel, new_tensors, dtype, key, f) for key in f.keys()]
+            futures = [executor.submit(gptq_reorder_kernel, new_tensors, dtype, key, f, groupsize) for key in f.keys()]
         for future in concurrent.futures.as_completed(futures):
             future.result()
     save_file(new_tensors, dst_weight_file)
@@ -260,11 +270,13 @@ def llama_w4a16_dequant(src_weight_file, dst_weight_file, bits, groupsize, dtype
             future.result()
     save_file(new_tensors, dst_weight_file)
 
-
+from text_generation_server.utils.quantization import _get_quantizer_config
 def weight_reorder(model_id, quantize, dtype):
     from loguru import logger
     import os
     from text_generation_server.utils import dist
+
+    quant_config = _get_quantizer_config(model_id, None)
 
     reorder_path = f"{model_id}-reorder"
     if not os.path.exists(reorder_path) and dist.RANK == 0:
@@ -276,6 +288,7 @@ def weight_reorder(model_id, quantize, dtype):
                     llama_w4a16_reorder(
                         os.path.join(model_id, filename),
                         os.path.join(reorder_path, filename),
+                        quant_config.groupsize,
                         dtype
                     )
         logger.warning(f"Weight reorder success.")
@@ -284,7 +297,6 @@ def weight_reorder(model_id, quantize, dtype):
 
 def weight_dequant(model_id, quantize, dtype):
     from loguru import logger
-    from text_generation_server.utils.quantization import _get_quantizer_config
     import os
     from text_generation_server.utils import dist
 
