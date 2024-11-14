@@ -70,40 +70,38 @@ def default_pb_stop_parameters(max_new_tokens=20):
     )
 
 
-def defatult_multi_batch_pb(num_request):    
+def defatult_multi_batch_pb(num_request):
     image_instance = generate_pb2.Image()
-    image_path = "/data/test_pic/cow_beach.png"
+    image_path = "images/chicken_on_money.png"
     image_instance.data = open(image_path, "rb").read()
     image_instance.mimetype = "image/jpeg"
 
     with open(image_path, "rb") as image_file:
         encoded_string = base64.b64encode(image_file.read())
     img_example = f"data:image/png;base64,{encoded_string.decode('utf-8')}"
-    # prompt = "USER: <image>\nWhat is shown in this image? ASSISTANT:\n"
-    prompt = f"User:![]({img_example})What is shown in this image?"
+    question = "What is shown in this image?"
+    #prompt = "USER: <image>\nWhat is shown in this image? ASSISTANT:\n" #input_ids shape = [2948]
+    #prompt = f"User:![]({img_example})What is shown in this image?" #input_ids shape = [459535]
 
     img_chunk = generate_pb2.InputChunk(image=image_instance)
-    txt_chunk = generate_pb2.InputChunk(text=prompt)
-    
+    txt_chunk = generate_pb2.InputChunk(text=question)
     #prepare request to generate a batch
     requests = []
     for i in range(num_request):
         requests.append(
             generate_pb2.Request(
                 id=i,
-                inputs=prompt,
+                inputs=question,
                 input_chunks=generate_pb2.Input(
                     chunks=[txt_chunk, img_chunk]
                 ),
-                #prefill_logprobs=True,
+                prefill_logprobs=True,
                 #truncate=32,
                 parameters=default_pb_parameters(),
                 stopping_parameters=default_pb_stop_parameters(DECODE_TOKEN_LEN),
             )
         )
-    
-    batch_pb = generate_pb2.Batch(id=1, requests=requests, size=num_request)    
-    
+    batch_pb = generate_pb2.Batch(id=1, requests=requests, size=num_request)
     return batch_pb
 
 
@@ -129,6 +127,7 @@ def test_whole_model(batches=1, quantize=None):
     #    batch_pb, model.tokenizer, model.processor, model.model.config, model.dtype, model.device
     #)
     generated_text = {}
+    #logger.debug(f"***next_batch.input_ids.shape: {next_batch.input_ids.shape}")
     for i in range(DECODE_TOKEN_LEN):
         os.environ['TOKEN_IDX'] = str(i)
         #generations, next_batch, timings = self.model.generate_token(batch)
@@ -137,17 +136,21 @@ def test_whole_model(batches=1, quantize=None):
         )
         for generation in generations:
             if i == 0:
+                """
                 generated_text[generation.request_id] = " ".join(
                     generation.prefill_tokens.texts
                 )
+                """
+                #exclude the image token in output
+                filtered_text = [token for token in generation.prefill_tokens.texts if token != "<image>"]
+                generated_text[generation.request_id] = " ".join(filtered_text)
             generated_text[generation.request_id] += generation.tokens.texts[0]
-        logger.info(f"generation: {generations}")
+        #logger.info(f"generation: {generations}")
 
     for key in generated_text.keys():
         logger.info(f"rank: {RANK}, Batch {key}: {generated_text[key]}")
 
     del cache_manager
-    
 
 if __name__ == "__main__":
     test_whole_model(1)

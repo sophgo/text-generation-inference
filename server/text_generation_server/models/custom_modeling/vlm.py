@@ -47,11 +47,16 @@ def load_text_model(prefix, config, weights, name=None):
 
 
 def load_vision_model(prefix, config, weights):
+    device = weights.device
     if config.model_type == "clip_vision_model":
-        from text_generation_server.models.custom_modeling.clip import (
-            CLIPVisionTransformer,
-        )
-
+        if device.type == 'tpu':
+            from text_generation_server.models.custom_modeling.soph_clip import (
+                CLIPVisionTransformer,
+            )
+        else:
+            from text_generation_server.models.custom_modeling.clip import (
+                CLIPVisionTransformer,
+            )
         return CLIPVisionTransformer(
             prefix=f"{prefix}.vision_model", config=config, weights=weights
         )

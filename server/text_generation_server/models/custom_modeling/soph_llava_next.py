@@ -20,7 +20,7 @@ import torch_tpu
 from loguru import logger
 import time
 import pdb
-
+max_record_num = 40960
 
 def get_anyres_image_grid_shape(image_size, grid_pinpoints, patch_size):
     """
@@ -90,18 +90,18 @@ class LlavaNextMultiModalProjector(nn.Module):
         self.linear_2 = TensorParallelRowLinear.load(
             prefix=f"{prefix}.linear_2", config=config, weights=weights, bias=True
         )
-        #logger.info(f"LlavaNextMultiModalProjector.linear_1, {self.linear_1}")
-        #logger.info(f"LlavaNextMultiModalProjector.act, {config.projector_hidden_act}")
-        #logger.info(f"LlavaNextMultiModalProjector.linear_2, {self.linear_2}")
 
     def forward(self, image_features):
-        #logger.info("***inside LlavaNextMultiModalProjector ***")
+        logger.info("***inside LlavaNextMultiModalProjector ***")
         hidden_states = self.linear_1(image_features)
         hidden_states = self.act(hidden_states)
         hidden_states = self.linear_2(hidden_states)
-        #logger.info(f"***LlavaNextMultiModalProjector returned shape and stride:, {hidden_states.shape}, {hidden_states.stride()}")
+        logger.info("***LlavaNextMultiModalProjector returned shape and stride:", hidden_states.shape, hidden_states.stride())
         return hidden_states
 
+"""
+Modified to call soph op: torch.ops.my_ops.llava_mlp()
+"""
 class SophLlavaNextMultiModalProjector(nn.Module):
     def __init__(self, prefix, config, weights):
         super().__init__()
@@ -113,19 +113,12 @@ class SophLlavaNextMultiModalProjector(nn.Module):
 
     def forward(self, image_features):
         image_features = image_features.contiguous()
-        out1 = torch.zeros(image_features.shape[0], image_features.shape[1], self.w1.shape[1], dtype=self.w1.dtype).contiguous().to('tpu')
-        p = torch.zeros(image_features.shape[0], image_features.shape[1], self.w2.shape[0], dtype=self.w1.dtype).contiguous().to('tpu')
-        output = torch.zeros(image_features.shape[0], image_features.shape[1], self.w2.shape[1], dtype=self.w1.dtype).contiguous().to('tpu')
-        #logger.info(f"***SophCLIPMLP shapes: hidden_states: {image_features.shape}\n out1: {out1.shape}, p: {p.shape}, output: {output.shape},\n w1: {self.w1.shape}, w2: {self.w2.shape},\n b1: {self.b1.shape}, b2: {self.b2.shape }")
-        start_time = time.perf_counter()
-        torch.ops.my_ops.mlp_forward(image_features, 
-                                     self.w1, self.w2,
-                                     self.b1, self.b2,
-                                     out1, p, output)
-        torch_tpu.tpu.synchronize()
-        end_time = time.perf_counter()
-        logger.info(f"***SophLlavaNextMultiModalProjector running time: {(end_time - start_time):.6f} seconds")
-        logger.info(f"***SophLlavaNextMultiModalProjector returned shape and stride:, {output.shape}, {output.stride()}")        
+        output = torch.empty(image_features.shape[0], image_features.shape[1], self.w2.shape[1], dtype=self.w1.dtype, device = 'tpu')
+        torch.ops.my_ops.llava_mlp(image_features,
+                                   self.w1, self.w2,
+                                   self.b1, self.b2,
+                                   output)
+        #logger.info(f"***SophLlavaNextMultiModalProjector returned shape and stride:, {output.shape}, {output.stride()}")
         return output
 
 class LlavaNextForConditionalGeneration(nn.Module):
@@ -145,16 +138,14 @@ class LlavaNextForConditionalGeneration(nn.Module):
             weights=weights,
         )
 
-        self.multi_modal_projector = SophLlavaNextMultiModalProjector(
-            prefix="multi_modal_projector", config=config, weights=weights
-        )
-
+        #self.multi_modal_projector = LlavaNextMultiModalProjector( prefix="multi_modal_projector", config=config, weights=weights)
+        self.multi_modal_projector = SophLlavaNextMultiModalProjector( prefix="multi_modal_projector", config=config, weights=weights)
         self.image_newline = weights.get_tensor("image_newline")
         self.vocab_size = config.text_config.vocab_size
         self.config = config
         config.text_config.quantize = config.quantize
         config.text_config.speculator = config.speculator
-        
+
         self.text_model = load_text_model(
             prefix="language_model" if not prefix else f"{prefix}.language_model",
             config=config.text_config,
@@ -173,6 +164,11 @@ class LlavaNextForConditionalGeneration(nn.Module):
     ):
         """In place merges in vision_embeddings with inputs_embeds."""
         mask = input_ids == self.config.image_token_index
+        logger.info(f"***input_ids: {input_ids.shape}; {input_ids}; 32000 num:{(input_ids.cpu() == 32000).sum().item()}")
+        logger.info(f"***True num: {torch.sum(mask.cpu())}")
+        logger.info(f"***image_features.shape, {image_features.shape}")
+        logger.info(f"***inputs_embeds.shape, {inputs_embeds.shape}")
+        #logger.info(f"***inputs_embeds[mask], {inputs_embeds[mask]}")
         # Let's pray we have enabled enough slots !
         try:
             inputs_embeds[mask] = image_features.view(-1, image_features.shape[-1])
@@ -213,8 +209,22 @@ class LlavaNextForConditionalGeneration(nn.Module):
             pixel_values = pixel_values.view(
                 num_images * num_patches, channels, height, width
             )
-            
             image_features = self.vision_tower(pixel_values)
+            """
+            for i in range(2):
+                if i == 1:
+                    #generate profile for the second inference process.
+                    #torch.ops.my_ops.enable_profile(max_record_num, True)  # enable profile with cmd
+                    logger.info(f"****** vision tower + multimodal projector loop {i}*****")
+                    image_features = self.vision_tower(pixel_values)
+                    #torch.ops.my_ops.disable_profile()
+                    logger.info(f"****** vision tower + multimodal projector loop {i} finished*****")
+                    continue
+                logger.info(f"****** vision tower + multimodal projector loop {i}*****")
+                image_features = self.vision_tower(pixel_values)
+                logger.info(f"****** vision tower + multimodal projector loop {i} finished*****")
+            """
+
             # selected_image_feature = image_features.hidden_states[self.config.vision_feature_layer]
             # Already done within the clip model
             selected_image_feature = image_features.last_hidden_state
@@ -227,22 +237,24 @@ class LlavaNextForConditionalGeneration(nn.Module):
                 raise RuntimeError(
                     f"Strategy `{self.config.vision_feature_select_strategy}` is not supported/valid."
                 )
-            
             image_features = self.multi_modal_projector(selected_image_feature)
+            logger.info(f"finish multi_modal_projector")
+            logger.info(f"start postprocessing and mering text + image")
             # split up image_features for each of the individual images
             # hence we get a list of image_features, each of shape (5, num_patches, hidden_size)
             # if we assume each image has 5 image features (base image + 4 patches)
             split_sizes = [num_patches] * num_images
             image_features = torch.split(image_features, split_sizes, dim=0)
+
             # NOTE we only support multimodal_patch_merge_type == "spatial_unpad"
             height = width = (
                 self.config.vision_config.image_size
                 // self.config.vision_config.patch_size
             )
-            logger.info(f"***height = {height},  width = {width}")
+            logger.info(f"***height = {height}, width = {width}")
             new_image_features = []
             for image_idx, image_feature in enumerate(image_features):
-                logger.info(f"***img_idx, {image_idx}, img_feature shape:  {image_feature.shape},  img_feature stride: {image_feature.stride()}")
+                logger.info(f"***img_idx, img_feature shape:, {image_idx}, {image_feature.shape}, img_feature stride:, {image_feature.stride()}")
                 if image_feature.shape[0] > 1:
                     base_image_feature = image_feature[0]
                     image_feature = image_feature[1:]
@@ -251,38 +263,26 @@ class LlavaNextForConditionalGeneration(nn.Module):
                         raise ValueError(
                             "The number of patches is not consistent with the image size."
                         )
-                    logger.info(f"***base_image_feature shape:{base_image_feature.shape}, image_feature shape:{image_feature.shape}")
+
                     # Dimensions are intentionally swapped to be bug-compatible with
                     # upstream: https://github.com/LLaVA-VL/LLaVA-NeXT/issues/59
-                    #import pdb
-                    #pdb.set_trace()
                     num_patch_width, num_patch_height = get_anyres_image_grid_shape(
                         image_sizes[image_idx],
                         self.config.image_grid_pinpoints,
                         self.config.vision_config.image_size,
                     )
-                    logger.info(f"***num_patch_width:{num_patch_width}, num_patch_height:{num_patch_height}")
-                    logger.info(f"***image_feature shape before view: {image_feature.shape} {image_feature.stride()}")
-
                     image_feature = image_feature.view(
                         num_patch_height, num_patch_width, height, width, -1
                     )
+                    logger.info(f"***image_feature shape: {image_feature.shape}")
 
-                    logger.info(f"***image_feature shape before permute: {image_feature.shape} {image_feature.stride()}")
-
-                    image_feature = image_feature.permute(4, 0, 2, 1, 3).contiguous() 
-                    """Error occurs for the code line above. Using following to replace this operation"""
-                    """Replacing starts"""
-                    #image_feature = image_feature.permute(4, 0, 2, 1, 3)
-                    #feature_shape = image_feature.shape #example ori shape:(2,3,4,5,6)
-                    #image_feature = image_feature.flatten(0, 1)
-                    #image_feature= image_feature.contiguous() 
-                    #image_feature = image_feature.view(feature_shape) # (6,4,5,6) -> (2,3,4,5,6)
-                    """Replacing ends"""
+                    image_feature = image_feature.permute(4, 0, 2, 1, 3).contiguous()
+                    logger.info(f"***image_feature shape: {image_feature.shape}")
                     image_feature = image_feature.flatten(1, 2).flatten(2, 3)
-                    #logger.info(f"***image_feature shape before unpadding: {image_feature.shape} {image_feature.stride()}")
+                    logger.info(f"***image_feature shape: {image_feature.shape}")
                     image_feature = unpad_image(image_feature, image_sizes[image_idx])
-                    #logger.info(f"***image_feature shape after unpadding: {image_feature.shape} {image_feature.stride()}")
+                    logger.info(f"***image_feature shape: {image_feature.shape}")
+
                     image_feature = torch.cat(
                         (
                             image_feature,
@@ -296,19 +296,25 @@ class LlavaNextForConditionalGeneration(nn.Module):
                     image_feature = torch.cat(
                         (base_image_feature, image_feature), dim=0
                     )
+
+                    logger.info(f"***iamge_feature shape after cat:, {image_feature.shape},{image_feature.stride()}")
                 else:
                     image_feature = image_feature[0]
                     image_feature = torch.cat(
                         (image_feature, self.image_newline[None]), dim=0
                     )
                 new_image_features.append(image_feature)
+            logger.info(f'***new_image_features extracting finished***')
             image_features = torch.stack(new_image_features, dim=0)
+            #pdb.set_trace()
+            logger.info(f'***Image_features stacked***')
+            logger.info(f"***iamge_features shape after stack:, list len:{len(image_features)}, {image_features.shape},{image_features.stride()}")
             inputs_embeds = self._merge_input_ids_with_image_features(
                 input_ids, inputs_embeds, image_features
             )
-        return
+
         logger.info(f'***Image feature merged with text, calling text model***')
-        
+        logger.info(f"***paras for calling llama: inputs_embeds-{inputs_embeds.shape}; max_s-{max_s};")
         hidden_states = self.text_model.model(
             inputs_embeds=inputs_embeds,
             position_ids=position_ids,
@@ -320,9 +326,11 @@ class LlavaNextForConditionalGeneration(nn.Module):
             max_s=max_s,
             true_max_s=max_s,
             prefill_cache_indices=None,
-            adapter_data = adapter_data
+            adapter_data=adapter_data,
         )
         if lm_head_indices is not None:
             hidden_states = hidden_states[lm_head_indices]
         logits, speculative_logits = self.text_model.lm_head(hidden_states)
+        logger.info(f'***Text_model.model finished, returning***')
+        #logger.info(f'***logits: {logits},speculative_logits:{speculative_logits}***')
         return logits, speculative_logits
