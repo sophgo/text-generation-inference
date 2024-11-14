@@ -17,6 +17,7 @@ CONTEXT_LEN = int(os.getenv("CONTEXT_LEN", "6"))
 
 ENABLE_PROFILE = int(os.getenv("ENABLE_PROFILE", "0"))
 PROFILE_BOOK_KEEPING = int(os.getenv("PROFILE_BOOK_KEEPING", "1"))
+PROFILE_DECODE_ONLY = int(os.getenv("PROFILE_DECODE_ONLY", "1"))
 
 # some envs for PLD
 SKIP_H2D = os.getenv("SKIP_H2D", "OFF").upper() == "ON"

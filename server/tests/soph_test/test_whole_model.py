@@ -125,12 +125,16 @@ def test_whole_model(batches=1, model_id="llama2", model_path='/data', quantize=
 
     enable_profile = soph_config.ENABLE_PROFILE
     book_keeping = soph_config.PROFILE_BOOK_KEEPING
+    decode_only = soph_config.PROFILE_DECODE_ONLY
+    max_record_num = int(1e6)
 
     import torch_tpu
     for it in range(2):
         if it > 0:
             time.sleep(2)
             torch_tpu.tpu.optimer_utils.OpTimer_reset()
+            if not decode_only and enable_profile:
+                torch.ops.my_ops.enable_profile(max_record_num, book_keeping)
         num_blocks = 2560
         cache_manager = model.init_kv_cache(
             num_blocks,
@@ -161,8 +165,7 @@ def test_whole_model(batches=1, model_id="llama2", model_path='/data', quantize=
                         generation.prefill_tokens.texts
                     )
                 generated_text[generation.request_id] += generation.tokens.texts[0]
-            if enable_profile and it > 0 and i == 1:
-                max_record_num = int(1e6)
+            if decode_only and enable_profile and it > 0 and i == 1:
                 torch.ops.my_ops.enable_profile(max_record_num, book_keeping)
             logger.info(f"Token {i} {[g.tokens.texts[0] for g in generations]}")
 

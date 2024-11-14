@@ -45,25 +45,35 @@ logger.add(log_file, level=soph_config.SLOG_LEVEL)
 DECODE_TOKEN_LEN = soph_config.DECODE_TOKEN_LEN
 
 
-def default_llama_model(model, quantize):
+def default_llama_model(model, quantize, path):
     model_configs = {
         "llama": {
             "gptq": {
-                "model_id": "/data/Llama-2-70B-Chat-GPTQ",
+                "model_id": "Llama-2-70B-Chat-GPTQ",
                 "dtype": "float16"
             },
             "default": {
-                "model_id": "/data/Llama-2-70b-chat-hf",
+                "model_id": "Llama-2-70b-chat-hf",
                 "dtype": "float16"
             }
         },
         "qwen": {
             "gptq": {
-                "model_id": "/data/Qwen2-72B-Instruct-GPTQ-Int4",
+                "model_id": "Qwen2-72B-Instruct-GPTQ-Int4",
                 "dtype": "bfloat16"
             },
             "default": {
-                "model_id": "/data/Qwen2-72B-Instruct",
+                "model_id": "Qwen2-72B-Instruct",
+                "dtype": "bfloat16"
+            }
+        },
+        "qwen7b": {
+            "gptq": {
+                "model_id": "Qwen2-7B-Instruct-GPTQ-Int4",
+                "dtype": "bfloat16"
+            },
+            "default": {
+                "model_id": "Qwen2-7B-Instruct",
                 "dtype": "bfloat16"
             }
         }
@@ -73,7 +83,7 @@ def default_llama_model(model, quantize):
     if model_info is None:
         raise ValueError(f"Unsupported model or quantization: {model}, {quantize}")
 
-    model_id = model_info["model_id"]
+    model_id = os.path.join(path, model_info["model_id"])
     dtype = model_info["dtype"]
 
     model = get_model(
@@ -133,20 +143,21 @@ def defatult_multi_batch_pb(num_request):
     return batch_pb
 
 
-def test_whole_model(batches=1, model_id="llama", quantize=None):
+def test_whole_model(batches=1, model_id="llama", quantize=None, model_path='/data'):
     logger.info(f"Model id: {model_id}, Quantize: {quantize}, Batch: {batches}")
-    model = default_llama_model(model_id, quantize)
+    model = default_llama_model(model_id, quantize, model_path)
     num_blocks = 4096+64
 
     enable_profile = soph_config.ENABLE_PROFILE
     book_keeping = soph_config.PROFILE_BOOK_KEEPING
+    decode_only = soph_config.PROFILE_DECODE_ONLY
+    max_record_num = int(1e6)
 
     for it in range(2):
         if it > 0:
             logger.info('Sleep for 2')
             time.sleep(2)
-            max_record_num = int(1e6)
-            if enable_profile and RANK == 0:
+            if not decode_only and enable_profile and RANK == 0:
                 torch.ops.my_ops.enable_profile(max_record_num, book_keeping)
         cache_manager = model.init_kv_cache(
             num_blocks,
@@ -177,6 +188,8 @@ def test_whole_model(batches=1, model_id="llama", quantize=None):
                         generation.prefill_tokens.texts
                     )
                 generated_text[generation.request_id] += generation.tokens.texts[0]
+            if decode_only and it > 0 and enable_profile and RANK == 0 and i == 1:
+                torch.ops.my_ops.enable_profile(max_record_num, book_keeping)
             logger.info(f"Token {i} {[g.tokens.texts[0] for g in generations]}")
 
         if enable_profile and RANK == 0 and it > 0:
@@ -194,12 +207,12 @@ def test_whole_model(batches=1, model_id="llama", quantize=None):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--model', type=str, required=True, choices=['llama','qwen'], help='Model name to test (e.g., llama, qwen)')
+    parser.add_argument('--model', type=str, required=True, choices=['llama','qwen', 'qwen7b'], help='Model name to test (e.g., llama, qwen, qwen7b)')
     parser.add_argument('--quantize', type=str, default=None, choices=['gptq'], help='Quantization method (e.g., gptq)')
     parser.add_argument('--batch', type=int, default=1, help='Batch size for testing')
     parser.add_argument('--path', type=str, default='/data', help='Path to model dir')
     args = parser.parse_args()
-    test_whole_model(batches=args.batch, model_id=args.model, quantize=args.quantize)
+    test_whole_model(batches=args.batch, model_id=args.model, quantize=args.quantize, model_path=args.path)
 
 if __name__ == "__main__":
     main()
