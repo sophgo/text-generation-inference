@@ -47,7 +47,9 @@ from text_generation_server.models.custom_modeling.flash_phi_moe_modeling import
 from text_generation_server.models.custom_modeling.t5_modeling import (
     T5ForConditionalGeneration,
 )
-
+from text_generation_server.utils.soph_utils import (
+    weight_reorder
+)
 
 from text_generation_server.utils.adapter import (
     AdapterParameters,
@@ -665,12 +667,8 @@ def get_model(
     
     if SYSTEM == 'sophtpu' and quantize:
         reorder_id = weight_reorder(model_id, quantize, dtype)
-        dequant_id = weight_dequant(model_id, quantize, dtype)
-        logger.info(f'{dequant_id=}, {reorder_id=}')
         if reorder_id:
             model_id = reorder_id
-        if dequant_id:
-            set_dequant_id(dequant_id)
 
     if model_type == DEEPSEEK_V2:
         if FLASH_ATTENTION:

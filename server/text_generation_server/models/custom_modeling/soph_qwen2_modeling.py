@@ -134,7 +134,6 @@ class Qwen2Attention(torch.nn.Module):
         prefix: str,
         config,
         weights,
-        dequant_weights = None
     ):
         super().__init__()
         self.max_past = (
@@ -155,9 +154,6 @@ class Qwen2Attention(torch.nn.Module):
         self.o_proj = load_oproj(config, prefix, weights)
         self.num_groups = self.num_heads // self.num_key_value_heads
         self.quantized = config.quantize
-        if config.quantize:
-            self.query_key_value_dequant = load_attention(config, prefix, dequant_weights)
-            self.o_proj_dequant = load_oproj(config, prefix, dequant_weights)
 
     def forward(
         self,
@@ -174,9 +170,7 @@ class Qwen2Attention(torch.nn.Module):
         mask,
         attention_output,
     ):
-        if self.quantized and cu_seqlen_prefill is not None:
-            qkv = self.query_key_value_dequant(hidden_states, output=attention_output[0])
-        elif self.quantized:
+        if self.quantized:
             qkv = self.query_key_value(hidden_states, output=attention_output[0])
         else:
             qkv = self.query_key_value(hidden_states)
@@ -209,9 +203,7 @@ class Qwen2Attention(torch.nn.Module):
                                              cos, sin, input_lengths, save_slots, fetch_slots, mask,
                                              block_tables.size(1), max_s, block_size, self.softmax_scale, 3)
 
-        if self.quantized and cu_seqlen_prefill is not None: #quantized prefill
-            out = self.o_proj_dequant(attention_output[1].view(-1, self.num_heads * self.head_size), output=attention_output[2])
-        elif self.quantized: #quantized decode
+        if self.quantized:
             out = self.o_proj(attention_output[1].view(-1, self.num_heads * self.head_size), output=attention_output[2])
         else: #normal
             out = self.o_proj(attention_output[1].view(-1, self.num_heads * self.head_size))
@@ -219,17 +211,13 @@ class Qwen2Attention(torch.nn.Module):
 
 
 class SophQwen2MLP(nn.Module):
-    def __init__(self, prefix, config, weights, dequant_weights=None):
+    def __init__(self, prefix, config, weights):
         super().__init__()
         self.quantized = config.quantize
         if config.quantize:
             assert isinstance(weights.weights_loader, GPTQWeightsLoader)
             self.bits = weights.weights_loader.bits
             self.groupsize = weights.weights_loader.groupsize
-            #prefill
-            self.up_weight = dequant_weights.get_sharded(f"{prefix}.up_proj.weight", dim=1, to_dtype=False)
-            self.gate_weight = dequant_weights.get_sharded(f"{prefix}.gate_proj.weight", dim=1, to_dtype=False)
-            self.down_weight = dequant_weights.get_sharded(f"{prefix}.down_proj.weight", dim=0, to_dtype=False)
             #decode
             self.up_qweight = weights.get_sharded(f"{prefix}.up_proj.qweight",dim = 0, to_dtype=False)
             self.up_qzeros = weights.get_sharded(f"{prefix}.up_proj.qzeros",dim = 0, to_dtype=False)
@@ -247,7 +235,7 @@ class SophQwen2MLP(nn.Module):
         self.process_group = weights.process_group
 
     def forward(self, x, output, cu_seqlen_prefill):
-        if self.quantized and cu_seqlen_prefill is None:
+        if self.quantized:
             torch.ops.my_ops.llama_mlp_gptq_forward(x,
                                                     self.up_qweight, self.up_qzeros, self.up_scales,
                                                     self.gate_qweight, self.gate_qzeros, self.gate_scales,
@@ -263,15 +251,15 @@ class SophQwen2MLP(nn.Module):
 
 
 class Qwen2Layer(nn.Module):
-    def __init__(self, prefix, layer_id, config, weights, dequant_weights=None):
+    def __init__(self, prefix, layer_id, config, weights):
         super().__init__()
         logger.info(f'Init model layers {layer_id}...')
         prefix = f"{prefix}.layers.{layer_id}"
         self.layer_id = layer_id
         self.self_attn = Qwen2Attention(
-            prefix=f"{prefix}.self_attn", config=config, weights=weights, dequant_weights=dequant_weights
+            prefix=f"{prefix}.self_attn", config=config, weights=weights
         )
-        self.mlp = SophQwen2MLP(prefix=f"{prefix}.mlp", config=config, weights=weights, dequant_weights=dequant_weights)
+        self.mlp = SophQwen2MLP(prefix=f"{prefix}.mlp", config=config, weights=weights)
         self.input_layernorm_soph = SophLlamaRMSNorm(
             prefix=f"{prefix}.input_layernorm", weights=weights, eps=config.rms_norm_eps
         )
@@ -332,7 +320,7 @@ class SophTensorEmbedding(nn.Module):
 
 
 class Qwen2Model(torch.nn.Module):
-    def __init__(self, prefix: str, config, weights, dequant_weights=None):
+    def __init__(self, prefix: str, config, weights):
         super().__init__()
         process_group = weights.process_group
         self.tp_rank = process_group.rank()
@@ -347,7 +335,6 @@ class Qwen2Model(torch.nn.Module):
                     layer_id,
                     config,
                     weights,
-                    dequant_weights=dequant_weights
                 )
                 for layer_id in range(config.num_hidden_layers)
             ]
@@ -449,26 +436,7 @@ class Qwen2ForCausalLM(torch.nn.Module):
         else:
             prefix = f"{prefix}.model"
 
-        dequant_weights = None
-        if config.quantize:
-            from text_generation_server.utils.quantization import get_loader
-            from text_generation_server.utils import (
-                weight_files,
-                Weights,
-            )
-            from text_generation_server.models.globals import (DEQUANT_ID)
-            dequant_weights_loader = get_loader(None, DEQUANT_ID, None)
-            dequant_files = weight_files(DEQUANT_ID, revision=None, extension=".safetensors")
-            dequant_weights = Weights(
-                dequant_files,
-                weights.device,
-                torch.bfloat16,
-                process_group=weights.process_group,
-                aliases=weights.aliases,
-                weights_loader=dequant_weights_loader,
-            )
-
-        self.model = Qwen2Model(prefix, config, weights, dequant_weights)
+        self.model = Qwen2Model(prefix, config, weights)
         self.lm_head = SpeculativeHead.load(
             config,
             prefix="lm_head",

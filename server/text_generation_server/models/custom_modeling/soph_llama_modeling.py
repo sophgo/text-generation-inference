@@ -272,7 +272,6 @@ class FlashLlamaAttention(torch.nn.Module):
         prefix: str,
         config,
         weights,
-        dequant_weights = None
     ):
         super().__init__()
         self.num_heads = config.num_attention_heads
@@ -299,9 +298,6 @@ class FlashLlamaAttention(torch.nn.Module):
         self.o_proj = load_oproj(config, prefix, weights, index)
 
         self.quantized = config.quantize
-        if config.quantize:
-            self.query_key_value_dequant = load_attention(config, prefix, dequant_weights, index)
-            self.o_proj_dequant = load_oproj(config, prefix, dequant_weights, index)
 
     def forward(
         self,
@@ -318,9 +314,7 @@ class FlashLlamaAttention(torch.nn.Module):
         mask,
         attn_output
     ):
-        if self.quantized and cu_seqlen_prefill is not None:
-            qkv = self.query_key_value_dequant(hidden_states, adapter_data)
-        elif self.quantized:
+        if self.quantized:
             qkv = self.query_key_value(hidden_states, adapter_data, output=attn_output[0])
         else:
             qkv = self.query_key_value(hidden_states, adapter_data)
@@ -352,16 +346,14 @@ class FlashLlamaAttention(torch.nn.Module):
             torch.ops.my_ops.llama_attention(attn_output[1], query, key, value, kv_cache[0], kv_cache[1],
                                              cos, sin, input_lengths, save_slots, fetch_slots, mask,
                                              block_tables.size(1), max_s, block_size, self.softmax_scale, 3)
-        if self.quantized and cu_seqlen_prefill is not None:
-            out = self.o_proj_dequant(attn_output[1].view(-1, self.num_heads * self.head_size))
-        elif self.quantized:
+        if self.quantized:
             out = self.o_proj(attn_output[1].view(-1, self.num_heads * self.head_size), output=attn_output[2])
         else:
             out = self.o_proj(attn_output[1].view(-1, self.num_heads * self.head_size))
         return out
 
 class SophLlamaMLP(nn.Module):
-    def __init__(self, prefix, config, weights, index, dequant_weights=None):
+    def __init__(self, prefix, config, weights, index):
         super().__init__()
 
         self.quantized = config.quantize
@@ -370,10 +362,6 @@ class SophLlamaMLP(nn.Module):
             # bits, groupsize, _, _ = weights.weights_loader._get_gptq_params(weights)
             self.bits = weights.weights_loader.bits
             self.groupsize = weights.weights_loader.groupsize
-            #prefill
-            self.up_weight = dequant_weights.get_sharded(f"{prefix}.up_proj.weight", dim=1, to_dtype=False)
-            self.gate_weight = dequant_weights.get_sharded(f"{prefix}.gate_proj.weight", dim=1, to_dtype=False)
-            self.down_weight = dequant_weights.get_sharded(f"{prefix}.down_proj.weight", dim=0, to_dtype=False)
             #decode
             self.up_qweight = weights.get_sharded(f"{prefix}.up_proj.qweight",dim = 0, to_dtype=False)
             self.up_qzeros = weights.get_sharded(f"{prefix}.up_proj.qzeros",dim = 0, to_dtype=False)
@@ -392,9 +380,9 @@ class SophLlamaMLP(nn.Module):
         self.process_group = weights.process_group
 
 
-    def forward(self, x, output, cu_seqlen_prefill):
+    def forward(self, x, output):
 
-        if self.quantized and cu_seqlen_prefill is None:
+        if self.quantized:
             torch.ops.my_ops.llama_mlp_gptq_forward(x,
                                                     self.up_qweight, self.up_qzeros, self.up_scales,
                                                     self.gate_qweight, self.gate_qzeros, self.gate_scales,
@@ -409,7 +397,7 @@ class SophLlamaMLP(nn.Module):
         return output
 
 class FlashLlamaLayer(nn.Module):
-    def __init__(self, index, prefix, config, weights, dequant_weights=None):
+    def __init__(self, index, prefix, config, weights):
         super().__init__()
         logger.info(f'Init model layers {index}...')
         self.self_attn = FlashLlamaAttention(
@@ -417,10 +405,9 @@ class FlashLlamaLayer(nn.Module):
                 prefix=f"{prefix}.self_attn",
                 config=config,
                 weights=weights,
-                dequant_weights=dequant_weights
             )
         self.mlp = SophLlamaMLP(
-            prefix=f"{prefix}.mlp", config=config, weights=weights, index=index, dequant_weights=dequant_weights
+            prefix=f"{prefix}.mlp", config=config, weights=weights, index=index
         )
 
         self.input_layernorm_soph = SophLlamaRMSNorm(
@@ -477,7 +464,7 @@ class FlashLlamaLayer(nn.Module):
         )
         # logger.debug(f'After post_attention_layernorm_soph, <normed_attn_res_output> shape: {attn_res.shape}')
 
-        self.mlp(rms_buffer, mlp_buffer, cu_seqlen_prefill)
+        self.mlp(rms_buffer, mlp_buffer)
         # logger.debug(f'After mlp_soph, <mlp_buffer> shape: {mlp_buffer.shape}')
 
         return mlp_buffer, attn_res
@@ -494,7 +481,7 @@ class SophTensorEmbedding(nn.Module):
 
 
 class FlashLlamaModel(torch.nn.Module):
-    def __init__(self, prefix, config, weights, dequant_weights=None):
+    def __init__(self, prefix, config, weights):
         super().__init__()
 
         process_group = weights.process_group
@@ -515,7 +502,6 @@ class FlashLlamaModel(torch.nn.Module):
                     ),
                     config=config,
                     weights=weights,
-                    dequant_weights=dequant_weights
                 )
             )
 
@@ -530,7 +516,6 @@ class FlashLlamaModel(torch.nn.Module):
                     ),
                     config=config,
                     weights=weights,
-                    dequant_weights=dequant_weights
                 )
                 # Skip first and last layers
                 for layer_id in range(1, config.num_hidden_layers - 1)
@@ -552,7 +537,6 @@ class FlashLlamaModel(torch.nn.Module):
                         ),
                         config=config,
                         weights=weights,
-                        dequant_weights=dequant_weights
                     )
                 )
         self.norm_soph = SophLlamaRMSNorm(prefix="model.norm" if not prefix else f"{prefix}.model.norm", weights=weights, eps=config.rms_norm_eps)
@@ -597,7 +581,7 @@ class FlashLlamaModel(torch.nn.Module):
             self.attn_buffer.append(inputs_embeds.new_empty((inputs_embeds.shape[0], self.num_heads, self.head_size)))
             self.attn_buffer.append(torch.empty_like(inputs_embeds))
             self.rms_buffer = torch.empty_like(inputs_embeds)
-        mlp_buffer = self.mlp_buffer 
+        mlp_buffer = self.mlp_buffer
         rms_buffer = self.rms_buffer
         attn_buffer = self.attn_buffer
         hidden_states = inputs_embeds
@@ -644,31 +628,12 @@ class FlashLlamaForCausalLM(torch.nn.Module):
     def __init__(self, prefix: str, config, weights):
         super().__init__()
 
-        dequant_weights = None
-        if config.quantize:
-            from text_generation_server.utils.quantization import get_loader
-            from text_generation_server.utils import (
-                weight_files,
-                Weights,
-            )
-            from text_generation_server.models.globals import (DEQUANT_ID)
-            dequant_weights_loader = get_loader(None, DEQUANT_ID, None)
-            dequant_files = weight_files(DEQUANT_ID, revision=None, extension=".safetensors")
-            dequant_weights = Weights(
-                dequant_files,
-                weights.device,
-                weights.dtype,
-                process_group=weights.process_group,
-                aliases=weights.aliases,
-                weights_loader=dequant_weights_loader,
-            )
-
         with no_fp8(weights):
             # NOTE: modify prefix for llava-next
             self.embed_tokens = SophTensorEmbedding(
                 prefix="model.embed_tokens" if not prefix else f"{prefix}.model.embed_tokens", weights=weights
             )
-        self.model = FlashLlamaModel(prefix, config, weights, dequant_weights)
+        self.model = FlashLlamaModel(prefix, config, weights)
         if config.tie_word_embeddings:
             suffix = "model.embed_tokens"
         else:
