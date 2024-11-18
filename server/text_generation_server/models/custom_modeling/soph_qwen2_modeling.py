@@ -256,7 +256,7 @@ class SophQwen2MLP(nn.Module):
                                                     self.bits,
                                                     output)
         else:
-            torch.ops.my_ops.llama_mlp_forward(x, self.up_weight, self.gate_weight, self.down_weight, output)
+            torch.ops.my_ops.llama_mlp_forward(x, self.up_weight, self.gate_weight, self.down_weight, None, None, None, output, False)
         if self.process_group.size() > 1:
             torch.distributed.all_reduce(output, group=self.process_group)
         return output
