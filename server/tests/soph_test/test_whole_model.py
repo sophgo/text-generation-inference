@@ -119,7 +119,7 @@ def defatult_multi_batch_pb(num_request):
     return batch_pb
 
 
-def test_whole_model(batches=1, model_id="llama2", model_path='/data', quantize=None):
+def test_whole_model(batches=1, model_id="llama", model_path='/data', quantize=None):
     logger.info(f"Model id: {model_id}, Quantize: {quantize}, Batch: {batches}")
     model = default_llama_model(model_id, quantize, model_path)
 
@@ -178,7 +178,6 @@ def test_whole_model(batches=1, model_id="llama2", model_path='/data', quantize=
         logger.warning(f'FTL: {time_list[0] / 1000**2:.1f}ms, TPS: {batches / np.mean(time_list[1:]) * 1000**3:.1f}')
 
         del cache_manager
-        time.sleep(5)
         logger.info(f"-----------------------------")
 
 def main():
