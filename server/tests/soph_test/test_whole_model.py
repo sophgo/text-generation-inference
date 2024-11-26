@@ -96,7 +96,7 @@ def default_pb_stop_parameters(max_new_tokens=100):
 
 def defatult_multi_batch_pb(num_request):
     questions = [
-        "What is Deep Learning?" + ' ?' * max(0, soph_config.CONTEXT_LEN - 6),
+        '? ' * max(0, soph_config.CONTEXT_LEN - 5) + "What is Deep Learning?",
         # "What is TPU?",
         # "Consider a scenario where an autonomous vehicle must make an ethical decision between two unavoidable outcomes: saving the passengers inside the vehicle or protecting pedestrians. Discuss how a large language model (LLM) could be integrated into the vehicle's decision-making system to assist with ethical considerations. What are the potential benefits and limitations of relying on an LLM for such critical decisions?",
     ]*num_request
