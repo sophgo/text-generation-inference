@@ -1,6 +1,7 @@
 import os
 import torch
-from torch.distributed import ProcessGroup
+import soph_config
+
 from datetime import timedelta
 from loguru import logger
 from text_generation_server.utils.import_utils import SYSTEM
@@ -108,7 +109,7 @@ def initialize_torch_distributed_sophon():
     # assert WORLD_SIZE <= torch_tpu.tpu.device_count(), "Each process is one tpu"
     options = torch_tpu.ProcessGroupSCCLOptions()
     # chip_map = get_chip_map()
-    chip_map = [0,1,2,3,4,5,6,7]
+    chip_map = soph_config.CHIP_MAP
     options.chip_map = chip_map
     torch_tpu.tpu.set_device(chip_map[RANK])
 
