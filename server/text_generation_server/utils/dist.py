@@ -7,8 +7,8 @@ from loguru import logger
 from text_generation_server.utils.import_utils import SYSTEM
 
 # Tensor Parallelism settings
-RANK = int(os.getenv("LOCAL_RANK", "0"))
-WORLD_SIZE = int(os.getenv("LOCAL_WORLD_SIZE", "1"))
+RANK = int(os.getenv("RANK", "0"))
+WORLD_SIZE = int(os.getenv("WORLD_SIZE", "1"))
 
 if os.getenv("OMPI_COMM_WORLD_RANK"):
     RANK = int(os.getenv("OMPI_COMM_WORLD_RANK"))
