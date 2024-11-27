@@ -120,7 +120,7 @@ def default_pb_stop_parameters(max_new_tokens=100):
 
 def defatult_multi_batch_pb(num_request):
     questions = [
-        '? ' * max(0, soph_config.CONTEXT_LEN - 5) + "What is Deep Learning?",
+        '. ' * max(0, soph_config.CONTEXT_LEN - 5) + "What is Deep Learning?",
         # "What is TPU?",
         # "Consider a scenario where an autonomous vehicle must make an ethical decision between two unavoidable outcomes: saving the passengers inside the vehicle or protecting pedestrians. Discuss how a large language model (LLM) could be integrated into the vehicle's decision-making system to assist with ethical considerations. What are the potential benefits and limitations of relying on an LLM for such critical decisions?",
     ]*num_request
@@ -188,9 +188,11 @@ def test_whole_model(batches=1, model_id="llama", model_path='/data', quantize=N
                         generation.prefill_tokens.texts
                     )
                 generated_text[generation.request_id] += generation.tokens.texts[0]
-            if decode_only and it > 0 and enable_profile and RANK == 0 and i == 1:
+            if decode_only and it > 0 and enable_profile and RANK == 0 and i == 0:
                 torch.ops.my_ops.enable_profile(max_record_num, book_keeping)
             logger.info(f"Token {i} {[g.tokens.texts[0] for g in generations]}")
+            if next_batch is None:
+                break
 
         if enable_profile and RANK == 0 and it > 0:
             #torch_tpu.tpu.optimer_utils.OpTimer_dump()
