@@ -71,7 +71,7 @@ docker run -td --restart always --name <CONTAINER_NAME> --shm-size 1g -p 8080:80
 #### Device 推理
 
 ```shell
-docker run -td --restart always --name <CONTAINER_NAME> --shm-size 1g -p 8080:80 -v /dev/:/dev/  -v <DATA_PATH>:/data -v /opt/tpuv7:/opt/tpuv7 sophon_tgi:0.2-slim --model-id /data/llama-2-7b-chat-hf --num-shard <SHARD_NUM>
+docker run --privileged -td --restart always --name <CONTAINER_NAME> --shm-size 1g -p 8080:80 -v /dev/:/dev/  -v <DATA_PATH>:/data -v /opt/tpuv7:/opt/tpuv7 sophon_tgi:0.2-slim --model-id /data/llama-2-7b-chat-hf --num-shard <SHARD_NUM>
 ```
 
 说明：

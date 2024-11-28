@@ -84,7 +84,7 @@ Device 推理
 
 .. code:: shell
 
-   docker run -td --restart always --name <CONTAINER_NAME> --shm-size 1g -p 8080:80 -v /dev/:/dev/  -v <DATA_PATH>:/data -v /opt/tpuv7:/opt/tpuv7 sophon_tgi:0.2-slim --model-id /data/llama-2-7b-chat-hf --num-shard <SHARD_NUM>
+   docker run --privileged -td --restart always --name <CONTAINER_NAME> --shm-size 1g -p 8080:80 -v /dev/:/dev/  -v <DATA_PATH>:/data -v /opt/tpuv7:/opt/tpuv7 sophon_tgi:0.2-slim --model-id /data/llama-2-7b-chat-hf --num-shard <SHARD_NUM>
 
 说明： 1. Device推理时需要将device和runtime目录映射到docker容器内。 3.
 ``SHARD_NUM``

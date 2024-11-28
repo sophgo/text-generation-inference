@@ -48,7 +48,7 @@ docker pull ghcr.io/huggingface/text-generation-inference:1.4
 创建 docker 容器，将*`模型权重`*、*`text-generation-inference/server`*，*`text-generation-inference/proto`*文件夹映射进docker内，使我们的更改在docker内生效
 
 ```shell
-docker run -itd --name <CONTAINER_NAME> --shm-size 1g -p 8080:80 -v <DATA_PATH>:/data -v text-generation-inference/server:/usr/src/server -v text-generation-inference/proto:/usr/src/proto --entrypoint 'bash' ghcr.io/huggingface/text-generation-inference:1.4
+docker run --privileged -itd --name <CONTAINER_NAME> --shm-size 1g -p 8080:80 -v <DATA_PATH>:/data -v text-generation-inference/server:/usr/src/server -v text-generation-inference/proto:/usr/src/proto --entrypoint 'bash' ghcr.io/huggingface/text-generation-inference:1.4
 ```
 
 
