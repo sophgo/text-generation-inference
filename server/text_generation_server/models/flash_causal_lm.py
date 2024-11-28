@@ -626,7 +626,8 @@ class FlashCausalLMBatch(Batch):
         all_input_ids_tensor = self.all_input_ids_tensor[indices]
         block_tables_tensor = self.block_tables_tensor[indices]
         next_token_chooser = self.next_token_chooser.filter(indices)
-        top_n_tokens_tensor = self.top_n_tokens_tensor[indices]
+        # top_n_tokens_tensor = self.top_n_tokens_tensor[indices]
+        top_n_tokens_tensor = None
         speculative_ids = (
             self.speculative_ids[indices] if self.speculative_ids is not None else None
         )
