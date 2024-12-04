@@ -133,7 +133,7 @@ def defatult_multi_batch_pb(num_request):
                 input_chunks=generate_pb2.Input(
                     chunks=[generate_pb2.InputChunk(text=questions[i])]
                 ),
-                prefill_logprobs=True,
+                prefill_logprobs=False,
                 truncate=soph_config.CONTEXT_LEN,
                 parameters=default_pb_parameters(),
                 stopping_parameters=default_pb_stop_parameters(DECODE_TOKEN_LEN),
@@ -184,10 +184,9 @@ def test_whole_model(batches=1, model_id="llama", model_path='/data', quantize=N
             time_list.append(generate_end - generate_start)
             for generation in generations:
                 if i == 0:
-                    generated_text[generation.request_id] = " ".join(
-                        generation.prefill_tokens.texts
-                    )
-                generated_text[generation.request_id] += generation.tokens.texts[0]
+                    generated_text[generation.request_id] = generation.tokens.texts[0]
+                else:
+                    generated_text[generation.request_id] += generation.tokens.texts[0]
             if decode_only and it > 0 and enable_profile and RANK == 0 and i == 0:
                 torch.ops.my_ops.enable_profile(max_record_num, book_keeping)
             logger.info(f"Token {i} {[g.tokens.texts[0] for g in generations]}")
