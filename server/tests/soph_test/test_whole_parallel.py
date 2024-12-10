@@ -27,13 +27,16 @@ import torch.nn as nn
 import torch.nn.functional as F
 import torch.distributed
 import logging
-
+import math
 # import sccl
 from text_generation_server.pb import generate_pb2
 from text_generation_server.models.flash_causal_lm import FlashCausalLMBatch
 from text_generation_server.models import Model, get_model
 from text_generation_server.utils.adapter import AdapterParameters
-from text_generation_server.models.globals import set_adapter_to_index
+from text_generation_server.models.globals import (
+    set_adapter_to_index,
+    BLOCK_SIZE
+)
 
 import soph_config
 
@@ -43,6 +46,7 @@ if os.path.exists(log_file):
 logger.add(log_file, level=soph_config.SLOG_LEVEL)
 
 DECODE_TOKEN_LEN = soph_config.DECODE_TOKEN_LEN
+CONTEXT_LEN = soph_config.CONTEXT_LEN
 
 
 def default_llama_model(model, quantize, path):
@@ -120,7 +124,7 @@ def default_pb_stop_parameters(max_new_tokens=100):
 
 def defatult_multi_batch_pb(num_request):
     questions = [
-        '. ' * max(0, soph_config.CONTEXT_LEN - 5) + "What is Deep Learning?",
+        '. ' * max(0, CONTEXT_LEN - 5) + "What is Deep Learning?",
         # "What is TPU?",
         # "Consider a scenario where an autonomous vehicle must make an ethical decision between two unavoidable outcomes: saving the passengers inside the vehicle or protecting pedestrians. Discuss how a large language model (LLM) could be integrated into the vehicle's decision-making system to assist with ethical considerations. What are the potential benefits and limitations of relying on an LLM for such critical decisions?",
     ]*num_request
@@ -134,7 +138,7 @@ def defatult_multi_batch_pb(num_request):
                     chunks=[generate_pb2.InputChunk(text=questions[i])]
                 ),
                 prefill_logprobs=False,
-                truncate=soph_config.CONTEXT_LEN,
+                truncate=CONTEXT_LEN,
                 parameters=default_pb_parameters(),
                 stopping_parameters=default_pb_stop_parameters(DECODE_TOKEN_LEN),
             )
@@ -146,8 +150,7 @@ def defatult_multi_batch_pb(num_request):
 def test_whole_model(batches=1, model_id="llama", model_path='/data', quantize=None):
     logger.info(f"Model id: {model_id}, Quantize: {quantize}, Batch: {batches}")
     model = default_llama_model(model_id, quantize, model_path)
-    num_blocks = 4096+64
-
+    num_blocks = max(1024,(math.ceil((CONTEXT_LEN + DECODE_TOKEN_LEN) / BLOCK_SIZE) * batches))
     enable_profile = soph_config.ENABLE_PROFILE
     book_keeping = soph_config.PROFILE_BOOK_KEEPING
     decode_only = soph_config.PROFILE_DECODE_ONLY
