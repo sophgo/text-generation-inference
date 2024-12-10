@@ -253,7 +253,7 @@ class Weights:
             dtype_mapping = dict(
                 U8=torch.uint8,
                 BF16=torch.bfloat16,
-                FP16=torch.float16)
+                F16=torch.float16)
             return torch.empty(shape, dtype=self.dtype if to_dtype else dtype_mapping[dtype], device=self.device)
 
         start = rank * block_size

@@ -411,7 +411,7 @@ class Qwen2Model(torch.nn.Module):
                 sin,
                 cu_seqlen_prefill,
                 kv_cache[i],
-                block_tables,+
+                block_tables,
                 slots,
                 input_lengths,
                 max_s,
