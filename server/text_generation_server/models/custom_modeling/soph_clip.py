@@ -110,130 +110,6 @@ class CLIPTextEmbeddings(nn.Module):
 
         return embeddings
 
-
-class CLIPAttention(nn.Module):
-    """Multi-headed attention from 'Attention Is All You Need' paper"""
-
-    def __init__(self, prefix, config, weights):
-        super().__init__()
-        self.config = config
-        self.embed_dim = config.hidden_size
-        self.num_heads = config.num_attention_heads
-        self.head_size = self.embed_dim // self.num_heads
-        if self.head_size * self.num_heads != self.embed_dim:
-            raise ValueError(
-                f"embed_dim must be divisible by num_heads (got `embed_dim`: {self.embed_dim} and `num_heads`:"
-                f" {self.num_heads})."
-            )
-        self.num_heads = self.num_heads // weights.process_group.size()
-        self.embed_dim = self.embed_dim // weights.process_group.size()
-        self.scale = self.head_size**-0.5
-        self.dropout = config.attention_dropout
-
-        self.qkv = TensorParallelColumnLinear.load_multi(
-            config,
-            prefixes=[f"{prefix}.q_proj", f"{prefix}.k_proj", f"{prefix}.v_proj"],
-            dim=0,
-            weights=weights,
-            bias=True,
-        )
-        self.out_proj = TensorParallelRowLinear.load(
-            config,
-            prefix=f"{prefix}.out_proj",
-            weights=weights,
-            bias=True,
-        )
-
-    def _shape(self, tensor: torch.Tensor, seq_len: int, bsz: int):
-        return (
-            tensor.view(bsz, seq_len, self.num_heads, self.head_size)
-            .transpose(1, 2)
-            .contiguous()
-        )
-
-    def forward(
-        self,
-        hidden_states: torch.Tensor,
-        attention_mask: Optional[torch.Tensor] = None,
-        causal_attention_mask: Optional[torch.Tensor] = None,
-    ) -> Tuple[torch.Tensor, Optional[torch.Tensor], Optional[Tuple[torch.Tensor]]]:
-        """Input shape: Batch x Time x Channel"""
-        bsz, tgt_len, _ = hidden_states.size()
-        # get query proj
-        qkv = self.qkv(hidden_states)
-        logger.info(f"***qkv shape: {qkv.shape}")
-        query_states, key_states, value_states = qkv.split(
-            [
-                self.head_size * self.num_heads,
-            ]
-            * 3,
-            dim=2,
-        )
-        #logger.info(f"***query_states shape: {query_states.shape}")
-        #logger.info(f"***key_states shape before self._shape(): {key_states.shape}")
-        #logger.info(f"***value_states shape before self._shape(): {value_states.shape}")
-        query_states = query_states * self.scale
-        key_states = self._shape(key_states, -1, bsz)
-        value_states = self._shape(value_states, -1, bsz)
-        proj_shape = (bsz * self.num_heads, -1, self.head_size)
-        #logger.info(f"***proj_shape: {proj_shape}")
-        query_states = self._shape(query_states, tgt_len, bsz).view(*proj_shape)
-        key_states = key_states.view(*proj_shape)
-        value_states = value_states.view(*proj_shape)
-
-        src_len = key_states.size(1)
-        attn_weights = torch.bmm(query_states, key_states.transpose(1, 2))
-        logger.info(f"attn_weights shape: {attn_weights.shape}")
-        if attn_weights.size() != (bsz * self.num_heads, tgt_len, src_len):
-            raise ValueError(
-                f"Attention weights should be of size {(bsz * self.num_heads, tgt_len, src_len)}, but is"
-                f" {attn_weights.size()}"
-            )
-
-        logger.info(f"causal_attention shape: {causal_attention_mask.shape if causal_attention_mask is not None else 0}")
-        logger.info(f"attention_mask shape: {attention_mask.shape if attention_mask is not None else 0}")
-        # apply the causal_attention_mask first
-        if causal_attention_mask is not None:
-            if causal_attention_mask.size() != (bsz, 1, tgt_len, src_len):
-                raise ValueError(
-                    f"Attention mask should be of size {(bsz, 1, tgt_len, src_len)}, but is"
-                    f" {causal_attention_mask.size()}"
-                )
-            attn_weights = (
-                attn_weights.view(bsz, self.num_heads, tgt_len, src_len)
-                + causal_attention_mask
-            )
-            attn_weights = attn_weights.view(bsz * self.num_heads, tgt_len, src_len)
-
-        if attention_mask is not None:
-            if attention_mask.size() != (bsz, 1, tgt_len, src_len):
-                raise ValueError(
-                    f"Attention mask should be of size {(bsz, 1, tgt_len, src_len)}, but is {attention_mask.size()}"
-                )
-            attn_weights = (
-                attn_weights.view(bsz, self.num_heads, tgt_len, src_len)
-                + attention_mask
-            )
-            attn_weights = attn_weights.view(bsz * self.num_heads, tgt_len, src_len)
-
-        attn_weights = nn.functional.softmax(attn_weights, dim=-1)
-        attn_probs = nn.functional.dropout(
-            attn_weights, p=self.dropout, training=self.training
-        )
-        attn_output = torch.bmm(attn_probs, value_states)
-
-        if attn_output.size() != (bsz * self.num_heads, tgt_len, self.head_size):
-            raise ValueError(
-                f"`attn_output` should be of size {(bsz, self.num_heads, tgt_len, self.head_size)}, but is"
-                f" {attn_output.size()}"
-            )
-
-        attn_output = attn_output.view(bsz, self.num_heads, tgt_len, self.head_size)
-        attn_output = attn_output.transpose(1, 2)
-        attn_output = attn_output.reshape(bsz, tgt_len, self.embed_dim)
-        attn_output = self.out_proj(attn_output)
-        return attn_output, None
-
 class SophCLIPAttention(nn.Module):
     """Multi-headed attention from 'Attention Is All You Need' paper"""
 
@@ -282,138 +158,37 @@ class SophCLIPAttention(nn.Module):
         causal_attention_mask: Optional[torch.Tensor] = None,
     ) -> Tuple[torch.Tensor, Optional[torch.Tensor], Optional[Tuple[torch.Tensor]]]:
         """Input shape: Batch x Time x Channel"""
-        ###logger.info"***inside clip attention: *****")
-        bsz, tgt_len, _ = hidden_states.size() #[5, 577, 1024] bsz may change for different img input
-
+        bsz, tgt_len, _ = hidden_states.size()
         # get query proj
-        qkv = self.qkv(hidden_states) #[5, 577, 3072]
+        qkv = self.qkv(hidden_states)
         query_states, key_states, value_states = qkv.split(
             [
                 self.head_size * self.num_heads,
             ]
             * 3,
             dim=2,
-        ) #[5, 577, 1024]
+        )
 
-        """
-        Tensor llava_attention(
-	        Tensor &OUT, // (b, tokens, heads, heads_size) [5, 577, 1024]--> [5, 577, 16, 64]
-	        Tensor &Q, // (tokens, heads, heads_size)
-	        Tensor &K, // (tokens, heads, heads_size)
-	        Tensor &V, // (tokens, heads, heads_size)
-	        const c10::optional<Tensor> &mask,
-	        double C)
-        """        
-        query_states = query_states.view(query_states.shape[0], query_states.shape[1], self.num_heads, self.head_size).contiguous()
-        key_states = key_states.view(key_states.shape[0], key_states.shape[1], self.num_heads, self.head_size).contiguous()
-        value_states = value_states.view(value_states.shape[0], value_states.shape[1], self.num_heads, self.head_size).contiguous()
-        #attn_output = torch.empty_like(query_states, dtype=query_states.dtype, device='tpu')
+        query_states = query_states.view(query_states.shape[0], query_states.shape[1], self.num_heads, self.head_size)
+        key_states = key_states.view(key_states.shape[0], key_states.shape[1], self.num_heads, self.head_size)
+        value_states = value_states.view(value_states.shape[0], value_states.shape[1], self.num_heads, self.head_size)
         torch.ops.my_ops.llava_attention(attn_output,
-                                          query_states, #
+                                          query_states,
                                           key_states,
                                           value_states,
                                           attention_mask,
                                           self.scale)
         if causal_attention_mask is not None:
-            logger.info(f"caucal_attention_mask:{causal_attention_mask.shape}")
-        """
-        #Replaced by my_ops.llava_attention
-        query_states = query_states * self.scale
-        key_states = self._shape(key_states, -1, bsz)
-        value_states = self._shape(value_states, -1, bsz)
-
-        proj_shape = (bsz * self.num_heads, -1, self.head_size)
-        query_states = self._shape(query_states, tgt_len, bsz).view(*proj_shape) #[1, 80, 577, 64]
-        key_states = key_states.view(*proj_shape)
-
-        value_states = value_states.view(*proj_shape)
-
-        src_len = key_states.size(1)
-
-        attn_weights = torch.bmm(query_states, key_states.transpose(1, 2))   #[1, 80, 577, 64] * [1, 80, 64, 577]
-
-        if attn_weights.size() != (bsz * self.num_heads, tgt_len, src_len):
-            raise ValueError(
-                f"Attention weights should be of size {(bsz * self.num_heads, tgt_len, src_len)}, but is"
-                f" {attn_weights.size()}"
-            )
-        # apply the causal_attention_mask first
-        if causal_attention_mask is not None:
-            if causal_attention_mask.size() != (bsz, 1, tgt_len, src_len):
-                raise ValueError(
-                    f"Attention mask should be of size {(bsz, 1, tgt_len, src_len)}, but is"
-                    f" {causal_attention_mask.size()}"
-                )
-            attn_weights = (
-                attn_weights.view(bsz, self.num_heads, tgt_len, src_len)
-                + causal_attention_mask
-            )
-            attn_weights = attn_weights.view(bsz * self.num_heads, tgt_len, src_len)
-
-        if attention_mask is not None:
-            if attention_mask.size() != (bsz, 1, tgt_len, src_len):
-                raise ValueError(
-                    f"Attention mask should be of size {(bsz, 1, tgt_len, src_len)}, but is {attention_mask.size()}"
-                )
-            attn_weights = (
-                attn_weights.view(bsz, self.num_heads, tgt_len, src_len)
-                + attention_mask
-            )
-            attn_weights = attn_weights.view(bsz * self.num_heads, tgt_len, src_len)
-        attn_weights = nn.functional.softmax(attn_weights, dim=-1)
-        attn_probs = nn.functional.dropout(
-            attn_weights, p=self.dropout, training=self.training
-        )
-        attn_output = torch.bmm(attn_probs, value_states)
-
-        if attn_output.size() != (bsz * self.num_heads, tgt_len, self.head_size):
-            raise ValueError(
-                f"`attn_output` should be of size {(bsz, self.num_heads, tgt_len, self.head_size)}, but is"
-                f" {attn_output.size()}"
-            )
-
-        attn_output = attn_output.view(bsz, self.num_heads, tgt_len, self.head_size)
-        attn_output = attn_output.transpose(1, 2)
-        """
-        #logger.info(f"shape before reshape: {attn_output.shape}")
+            logger.debug(f"***caucal_attention_mask is not none with shape:{causal_attention_mask.shape}")
         attn_output = attn_output.reshape(bsz, tgt_len, self.embed_dim)
         attn_output = self.out_proj(attn_output)
         return attn_output, None
-
-
-class CLIPMLP(nn.Module):
-    def __init__(self, prefix, config, weights):
-        super().__init__()
-        self.config = config
-        self.activation_fn = ACT2FN[config.hidden_act]
-        self.fc1 = TensorParallelColumnLinear.load(
-            prefix=f"{prefix}.fc1", config=config, weights=weights, bias=True
-        )
-        self.fc2 = TensorParallelRowLinear.load(
-            prefix=f"{prefix}.fc2", config=config, weights=weights, bias=True
-        )
-    def forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
-        hidden_states = self.fc1(hidden_states)
-        hidden_states = self.activation_fn(hidden_states)
-        hidden_states = self.fc2(hidden_states)
-        return hidden_states
-
 
 class SophCLIPMLP(nn.Module):
     def __init__(self, prefix, config, weights):
         super().__init__()
         self.config = config
-        """
-        self.activation_fn = ACT2FN[config.hidden_act]
-        self.fc1 = TensorParallelColumnLinear.load(
-            prefix=f"{prefix}.fc1", config=config, weights=weights, bias=True
-        )
-        self.fc2 = TensorParallelRowLinear.load(
-            prefix=f"{prefix}.fc2", config=config, weights=weights, bias=True
-        )
-        """
         self.w1 = weights.get_sharded(f"{prefix}.fc1.weight", dim=0, to_device=False).transpose(0,1).contiguous().to('tpu')
-        #self.act = ACT2FN[config.projector_hidden_act]
         self.b1 = weights.get_sharded(f"{prefix}.fc1.bias", dim=0, to_device=False).contiguous().to('tpu')
         self.w2 = weights.get_sharded(f"{prefix}.fc2.weight", dim=1, to_device=False).transpose(0,1).contiguous().to('tpu')
         self.b2 = weights.get_sharded(f"{prefix}.fc2.bias", dim=0, to_device=False).contiguous().to('tpu')
@@ -422,7 +197,6 @@ class SophCLIPMLP(nn.Module):
         torch.ops.my_ops.llava_mlp(hidden_states, self.w1, self.w2, self.b1, self.b2, mlp_out)
         return mlp_out
 
-
 class CLIPEncoderLayer(nn.Module):
     def __init__(self, prefix, config: CLIPConfig, weights):
         super().__init__()
@@ -430,14 +204,10 @@ class CLIPEncoderLayer(nn.Module):
         self.self_attn = SophCLIPAttention(
             prefix=f"{prefix}.self_attn", config=config, weights=weights
         )
-        #self.self_attn = CLIPAttention(
-        #    prefix=f"{prefix}.self_attn", config=config, weights=weights
-        #)
         self.layer_norm1 = nn.LayerNorm.load(
             prefix=f"{prefix}.layer_norm1", weights=weights, eps=config.layer_norm_eps
         )
         self.mlp = SophCLIPMLP(prefix=f"{prefix}.mlp", config=config, weights=weights)
-        #self.mlp = CLIPMLP(prefix=f"{prefix}.mlp", config=config, weights=weights)
         self.layer_norm2 = nn.LayerNorm.load(
             prefix=f"{prefix}.layer_norm2", weights=weights, eps=config.layer_norm_eps
         )
@@ -456,7 +226,8 @@ class CLIPEncoderLayer(nn.Module):
             attention_mask (`torch.FloatTensor`): attention mask of size
                 `(batch, 1, tgt_len, src_len)` where padding elements are indicated by very large negative values.
                 `(config.encoder_attention_heads,)`.
-
+        """
+        #torch.ops.my_ops.enable_profile(40960, True)
         residual = hidden_states
         hidden_states = self.layer_norm1(hidden_states)
         hidden_states, attn_weights = self.self_attn(
@@ -470,23 +241,8 @@ class CLIPEncoderLayer(nn.Module):
         hidden_states = self.layer_norm2(hidden_states)
         hidden_states = self.mlp(soph_mlp_buffer, hidden_states)
         hidden_states = residual + hidden_states
+        #torch.ops.my_ops.disable_profile()
         return hidden_states
-        """
-        residual = hidden_states
-        hidden_states = self.layer_norm1(hidden_states)
-        hidden_states, attn_weights = self.self_attn(
-            soph_attn_buffer,
-            hidden_states=hidden_states,
-            attention_mask=attention_mask,
-            causal_attention_mask=causal_attention_mask,
-        )
-        hidden_states += residual
-        residual = hidden_states
-        hidden_states = self.layer_norm2(hidden_states)
-        hidden_states = residual + self.mlp(soph_mlp_buffer, hidden_states)
-        
-        return hidden_states
-
 
 class CLIPPreTrainedModel(nn.Module):
     """
@@ -593,11 +349,14 @@ class CLIPEncoder(nn.Module):
                     prefix=f"{prefix}.layers.{i}", config=config, weights=weights
                 )
                 for i in range(config.num_hidden_layers)
+                # layer_id range modified for quick test
                 #for i in range(1)
             ]
         )
         self.head_size = self.layers[0].self_attn.head_size
         self.num_heads = self.layers[0].self_attn.num_heads
+        self.soph_attn_buffer = None
+        self.soph_mlp_buffer = None
 
     def forward(
         self,
@@ -627,14 +386,13 @@ class CLIPEncoder(nn.Module):
                 [What are attention masks?](../glossary#attention-mask)
         """
         hidden_states = inputs_embeds
-        #import pdb
-        #pdb.set_trace()
-        #attn_buffer shape: (query_states.shape[0], query_states.shape[1], self.num_heads, self.head_size)
-        logger.info(f"inputs_embeds.shape: {inputs_embeds.shape}")
-        soph_attn_buffer = torch.empty(inputs_embeds.shape[0], inputs_embeds.shape[1], self.num_heads, self.head_size, dtype=inputs_embeds.dtype, device='tpu')
-        soph_mlp_buffer = torch.empty_like(inputs_embeds, device='tpu')
-        #soph_mlp_buffer = torch.empty()
+        self.soph_attn_buffer = torch.empty(inputs_embeds.shape[0], inputs_embeds.shape[1], self.num_heads, self.head_size, dtype=inputs_embeds.dtype, device='tpu')
+        self.soph_mlp_buffer = torch.empty_like(inputs_embeds, device='tpu')
+        soph_attn_buffer = self.soph_attn_buffer
+        soph_mlp_buffer = self.soph_mlp_buffer
+
         for idx, encoder_layer in enumerate(self.layers):
+            #logger.info(f"***calling encoder_layer {idx}***")
             hidden_states = encoder_layer(
                 hidden_states,
                 attention_mask,
@@ -642,7 +400,6 @@ class CLIPEncoder(nn.Module):
                 soph_attn_buffer,
                 soph_mlp_buffer
             )
-
         return hidden_states
 
 
@@ -689,13 +446,11 @@ class CLIPTextTransformer(nn.Module):
             attention_mask = _prepare_4d_attention_mask(
                 attention_mask, hidden_states.dtype
             )
-
         encoder_outputs = self.encoder(
             inputs_embeds=hidden_states,
             attention_mask=attention_mask,
             causal_attention_mask=causal_attention_mask,
         )
-
         last_hidden_state = encoder_outputs[0]
         last_hidden_state = self.final_layer_norm(last_hidden_state)
 

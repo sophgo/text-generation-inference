@@ -202,3 +202,30 @@ CONTEXT_LEN=512 DECODE_TOKEN_LEN=32 torchrun --nproc_per_node 2 --nnodes 1 tests
 ```
 
 > 可通过`CONTEXT_LEN`指定上下文长度，通过`DECODE_TOKEN_LEN`指定最大生成的token数量。
+
+### 测试[LLaVa-Next (1.6)](https://huggingface.co/llava-hf/llava-v1.6-vicuna-7b-hf) 模型推理性能
+
+#### 通过单测脚本测试LLaVa-Next推理性能
+
+```python
+DECODE_TOKEN_LEN=20 python3 tests/soph_test/test_whole_llava.py --model /data/llava-v1.6-vicuna-7b/  --image tests/soph_test/images/chicken_on_money.png
+```
+
+#### 通过text-generation-launcher启动LLaVa-Next推理
+1. Launch Server
+
+    Initiate the inference server in TGI docker:
+
+```shell
+text-generation-launcher --model-id /data/llava-v1.6-vicuna-7b/  --hostname 0.0.0.0 -p 80
+```
+
+2. Launch Client
+
+    From a separate terminal or console in TGI docker, launch the client.
+
+    **text-generation** library is required for this service. Otherwise you can install it using pip: ```pip install text-generation```. Then running:
+
+```python
+test_client_llava.py [--url URL] [--image IMAGE] [--text TEXT] [--max_new_tokens MAX_NEW_TOKENS]
+```

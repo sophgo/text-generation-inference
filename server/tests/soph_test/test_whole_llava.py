@@ -4,10 +4,13 @@ import torch.nn.functional as F
 import torch.distributed
 import logging
 from PIL import Image
-import os
+import os, time
+import numpy as np
 import base64
 # import sccl
 import sys
+import torch_tpu
+import argparse
 os.environ["USE_PREFIX_CACHING"] = "true"
 from text_generation_server.models.vlm_causal_lm import VlmCausalLMBatch
 from text_generation_server.pb import generate_pb2
@@ -30,14 +33,14 @@ logger.add(log_file, level=soph_config.SLOG_LEVEL)
 
 DECODE_TOKEN_LEN = soph_config.DECODE_TOKEN_LEN
 
-def get_pic():
-    with open("/data/test_pic/cow_beach.png", "rb") as image_file:
+def get_pic(img_path):
+    with open(img_path, "rb") as image_file:
         encoded_string = base64.b64encode(image_file.read())
     return f"data:image/png;base64,{encoded_string.decode('utf-8')}"
 
 
-def default_llava_model(quantize):
-    model_id = "/data/llava-v1.6-vicuna-7b"
+def default_llava_model(model_pth):
+    model_id = model_pth
     model = get_model(
         model_id=model_id,
         lora_adapter_ids=[],
@@ -63,37 +66,33 @@ def default_pb_parameters():
         do_sample=False,
     )
 
-
 def default_pb_stop_parameters(max_new_tokens=20):
     return generate_pb2.StoppingCriteriaParameters(
         stop_sequences=[], max_new_tokens=max_new_tokens
     )
 
-
-def defatult_multi_batch_pb(num_request):
+def defatult_multi_batch_pb(num_request, img_path):
+    image_path = img_path
     image_instance = generate_pb2.Image()
-    image_path = "images/chicken_on_money.png"
     image_instance.data = open(image_path, "rb").read()
     image_instance.mimetype = "image/jpeg"
 
-    with open(image_path, "rb") as image_file:
-        encoded_string = base64.b64encode(image_file.read())
-    img_example = f"data:image/png;base64,{encoded_string.decode('utf-8')}"
-    question = "What is shown in this image?"
-    #prompt = "USER: <image>\nWhat is shown in this image? ASSISTANT:\n" #input_ids shape = [2948]
-    #prompt = f"User:![]({img_example})What is shown in this image?" #input_ids shape = [459535]
-
     img_chunk = generate_pb2.InputChunk(image=image_instance)
-    txt_chunk = generate_pb2.InputChunk(text=question)
+    txt_head_chunk = generate_pb2.InputChunk(text = "User:")
+    txt_tail_chunk = generate_pb2.InputChunk(text = "What is shown in this image?")
+    #Note: for VLM unit test, adjust the chunk list contents to fit the format requirements of different VLMs
+    #input_chunks=generate_pb2.Input(chunks=[txt_head_chunk, img_chunk, txt_tail_chunk])
+    input_str = f"User:![]({get_pic(image_path)})What is shown in this image?"
+
     #prepare request to generate a batch
     requests = []
     for i in range(num_request):
         requests.append(
             generate_pb2.Request(
                 id=i,
-                inputs=question,
+                inputs=input_str,
                 input_chunks=generate_pb2.Input(
-                    chunks=[txt_chunk, img_chunk]
+                    chunks=[txt_head_chunk, img_chunk, txt_tail_chunk]
                 ),
                 prefill_logprobs=True,
                 #truncate=32,
@@ -105,52 +104,68 @@ def defatult_multi_batch_pb(num_request):
     return batch_pb
 
 
-def test_whole_model(batches=1, quantize=None):
-    model = default_llava_model(quantize)
+def test_whole_model(model_pth, img_pth):
+    model = default_llava_model(model_pth)
     num_blocks = 1024
-    cache_manager = model.init_kv_cache(
-        num_blocks,
-        model.num_layers,
-        model.num_kv_heads,
-        model.head_size,
-        model.dtype,
-        model.device,
-    )
-    batch_pb = defatult_multi_batch_pb(batches)
-    #next_batch = VlmCausalLMBatch.from_pb(
-    #    batch_pb, model.tokenizer, model.dtype, model.device
-    #)
-    next_batch = VlmCausalLMBatch.from_pb_processor(
-        batch_pb, model.tokenizer, model.processor, model.model.config, model.dtype, model.device
-    )
-    #next_batch = IdeficsCausalLMBatch.from_pb_processor(
-    #    batch_pb, model.tokenizer, model.processor, model.model.config, model.dtype, model.device
-    #)
-    generated_text = {}
-    #logger.debug(f"***next_batch.input_ids.shape: {next_batch.input_ids.shape}")
-    for i in range(DECODE_TOKEN_LEN):
-        os.environ['TOKEN_IDX'] = str(i)
-        #generations, next_batch, timings = self.model.generate_token(batch)
-        generations, next_batch, (forward_ns, decode_ns) = model.generate_token(
-            next_batch
+    batches = 1
+    enable_profile = soph_config.ENABLE_PROFILE
+    book_keeping = soph_config.PROFILE_BOOK_KEEPING
+    decode_only = soph_config.PROFILE_DECODE_ONLY
+    max_record_num = int(1e6)
+
+    for iter in range(2):
+        if iter > 0:
+            time.sleep(2)
+            torch_tpu.tpu.optimer_utils.OpTimer_reset()
+            #if not decode_only and enable_profile:
+            #torch.ops.my_ops.enable_profile(max_record_num, True)
+        cache_manager = model.init_kv_cache(
+            num_blocks,
+            model.num_layers,
+            model.num_kv_heads,
+            model.head_size,
+            model.dtype,
+            model.device,
         )
-        for generation in generations:
-            if i == 0:
-                """
-                generated_text[generation.request_id] = " ".join(
-                    generation.prefill_tokens.texts
-                )
-                """
-                #exclude the image token in output
-                filtered_text = [token for token in generation.prefill_tokens.texts if token != "<image>"]
-                generated_text[generation.request_id] = " ".join(filtered_text)
-            generated_text[generation.request_id] += generation.tokens.texts[0]
-        #logger.info(f"generation: {generations}")
+        batch_pb = defatult_multi_batch_pb(batches, img_pth)
+        next_batch = VlmCausalLMBatch.from_pb_processor(
+            batch_pb, model.tokenizer, model.processor, model.model.config, model.dtype, model.device
+        )
+        generated_text = {}
+        time_list = []
+        for i in range(DECODE_TOKEN_LEN):
+            os.environ['TOKEN_IDX'] = str(i)
+            generate_start = time.time_ns()
+            generations, next_batch, (forward_ns, decode_ns) = model.generate_token(
+                next_batch
+            )
+            generate_end = time.time_ns()
+            time_list.append(generate_end - generate_start)
+            for generation in generations:
+                if i == 0:
+                    #exclude the image token in output
+                    filtered_text = [token for token in generation.prefill_tokens.texts if token != "<image>"]
+                    generated_text[generation.request_id] = " ".join(filtered_text)
+                generated_text[generation.request_id] += generation.tokens.texts[0]
+            #logger.info(f"generation: {generations}")
+            if next_batch is None:
+                break
+            if iter > 0:
+                torch_tpu.tpu.optimer_utils.OpTimer_dump()
+                #torch.ops.my_ops.disable_profile()
+            for key in generated_text.keys():
+                logger.info(f"rank: {RANK}, Batch {key}: {generated_text[key]}")
+            logger.warning(f'FTL: {time_list[0] / 1000**2:.1f}ms, TPS: {batches / np.mean(time_list[1:]) * 1000**3:.1f}')
+        del cache_manager
+        logger.info(f"-----------------------------")
 
-    for key in generated_text.keys():
-        logger.info(f"rank: {RANK}, Batch {key}: {generated_text[key]}")
 
-    del cache_manager
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--model', type=str, default='/data/llava-v1.6-vicuna-7b/', help='Path to model weights')
+    parser.add_argument('--image', type=str, default='images/chicken_on_money.png', help='Path to input image')
+    args = parser.parse_args()
+    test_whole_model(model_pth=args.model, img_pth=args.image)
 
 if __name__ == "__main__":
-    test_whole_model(1)
+    main()
