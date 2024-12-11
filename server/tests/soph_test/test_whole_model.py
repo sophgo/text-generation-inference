@@ -13,12 +13,29 @@ from text_generation_server.pb import generate_pb2
 from text_generation_server.models.flash_causal_lm import FlashCausalLMBatch
 from text_generation_server.models import Model, get_model
 from text_generation_server.utils.adapter import AdapterParameters
-from text_generation_server.models.globals import (
-    set_adapter_to_index,
-    BLOCK_SIZE
-)
+from text_generation_server.models.globals import set_adapter_to_index, BLOCK_SIZE
 import soph_config
 from loguru import logger
+
+parser = argparse.ArgumentParser()
+parser.add_argument(
+    "--model",
+    type=str,
+    required=True,
+    choices=["llama", "qwen"],
+    help="Model name to test (e.g., llama, qwen)",
+)
+parser.add_argument(
+    "--quantize",
+    type=str,
+    default=None,
+    choices=["gptq"],
+    help="Quantization method (e.g., gptq)",
+)
+parser.add_argument("--batch", type=int, default=1, help="Batch size for testing")
+parser.add_argument("--path", type=str, default="/data", help="Path to model dir")
+parser.add_argument("--chat", action="store_true", help="If run with chat mode")
+args = parser.parse_args()
 
 RANK = int(os.environ.get("OMPI_COMM_WORLD_RANK", "0"))
 WORLD_SIZE = int(os.environ.get("OMPI_COMM_WORLD_SIZE", "1"))
@@ -36,28 +53,18 @@ CONTEXT_LEN = soph_config.CONTEXT_LEN
 def default_llama_model(model, quantize, path):
     model_configs = {
         "llama": {
-            "gptq": {
-                "model_id": "Llama-2-7b-Chat-GPTQ",
-                "dtype": "float16"
-            },
-            "default": {
-                "model_id": "llama-2-7b-chat-hf",
-                "dtype": "float16"
-            }
+            "gptq": {"model_id": "Llama-2-7b-Chat-GPTQ", "dtype": "float16"},
+            "default": {"model_id": "llama-2-7b-chat-hf", "dtype": "float16"},
         },
         "qwen": {
-            "gptq": {
-                "model_id": "Qwen2-7B-Instruct-GPTQ-Int4",
-                "dtype": "bfloat16"
-            },
-            "default": {
-                "model_id": "Qwen2-7B",
-                "dtype": "bfloat16"
-            }
-        }
+            "gptq": {"model_id": "Qwen2-7B-Instruct-GPTQ-Int4", "dtype": "bfloat16"},
+            "default": {"model_id": "Qwen2-7B", "dtype": "bfloat16"},
+        },
     }
 
-    model_info = model_configs.get(model, {}).get(quantize, model_configs.get(model, {}).get("default"))
+    model_info = model_configs.get(model, {}).get(
+        quantize, model_configs.get(model, {}).get("default")
+    )
 
     if model_info is None:
         raise ValueError(f"Unsupported model or quantization: {model}, {quantize}")
@@ -97,12 +104,30 @@ def default_pb_stop_parameters(max_new_tokens=100):
     )
 
 
-def defatult_multi_batch_pb(num_request):
+def qwen_chat_wrapper(question):
+    res = f"<|im_start|>system\nYou are a helpful assistant.<|im_end|>\n<|im_start|>user\n{question}<|im_end|>\n<|im_start|>assistant\n"
+    return res
+
+def llama_chat_wrapper(question):
+    res = f"<s>[INST] <<SYS>>\nYou are a helpful assistant.\n<</SYS>>\n\n{question}[/INST]"
+    return res
+
+CHAT_WRAPPER = {"llama": llama_chat_wrapper, "qwen": qwen_chat_wrapper}
+
+
+def defatult_multi_batch_pb(num_request, chat=False):
     questions = [
-        '. ' * max(0, CONTEXT_LEN - 5) + "What is Deep Learning?",
+        "What is Deep Learning?",
         # "What is TPU?",
         # "Consider a scenario where an autonomous vehicle must make an ethical decision between two unavoidable outcomes: saving the passengers inside the vehicle or protecting pedestrians. Discuss how a large language model (LLM) could be integrated into the vehicle's decision-making system to assist with ethical considerations. What are the potential benefits and limitations of relying on an LLM for such critical decisions?",
-    ]*num_request
+    ] * num_request
+    if chat:
+        questions = [CHAT_WRAPPER[args.model](question) for question in questions]
+    else:
+        questions = [
+            ". " * max(0, CONTEXT_LEN - 5) + question for question in questions
+        ]
+    logger.info(f"Questions: {questions}")
     requests = []
     for i in range(num_request):
         requests.append(
@@ -122,16 +147,21 @@ def defatult_multi_batch_pb(num_request):
     return batch_pb
 
 
-def test_whole_model(batches=1, model_id="llama", model_path='/data', quantize=None):
+def test_whole_model(
+    batches=1, model_id="llama", model_path="/data", quantize=None, chat=False
+):
     logger.info(f"Model id: {model_id}, Quantize: {quantize}, Batch: {batches}")
     model = default_llama_model(model_id, quantize, model_path)
-    num_blocks = max(1024,(math.ceil((CONTEXT_LEN + DECODE_TOKEN_LEN) / BLOCK_SIZE) * batches))
+    num_blocks = max(
+        1024, (math.ceil((CONTEXT_LEN + DECODE_TOKEN_LEN) / BLOCK_SIZE) * batches)
+    )
     enable_profile = soph_config.ENABLE_PROFILE
     book_keeping = soph_config.PROFILE_BOOK_KEEPING
     decode_only = soph_config.PROFILE_DECODE_ONLY
     max_record_num = int(1e6)
 
     import torch_tpu
+
     for it in range(2):
         if it > 0:
             time.sleep(2)
@@ -146,7 +176,7 @@ def test_whole_model(batches=1, model_id="llama", model_path='/data', quantize=N
             model.dtype,
             model.device,
         )
-        batch_pb = defatult_multi_batch_pb(batches)
+        batch_pb = defatult_multi_batch_pb(batches, chat)
         next_batch = FlashCausalLMBatch.from_pb(
             batch_pb, model.tokenizer, model.dtype, model.device
         )
@@ -154,7 +184,7 @@ def test_whole_model(batches=1, model_id="llama", model_path='/data', quantize=N
         generated_text = {}
         time_list = []
         for i in range(DECODE_TOKEN_LEN):
-            os.environ['TOKEN_IDX'] = str(i)
+            os.environ["TOKEN_IDX"] = str(i)
             generate_start = time.time_ns()
             generations, next_batch, (forward_ns, decode_ns) = model.generate_token(
                 next_batch
@@ -178,19 +208,19 @@ def test_whole_model(batches=1, model_id="llama", model_path='/data', quantize=N
 
         for key in generated_text.keys():
             logger.info(f"rank: {RANK}, Batch {key}: {generated_text[key]}")
-        logger.warning(f'FTL: {time_list[0] / 1000**2:.1f}ms, TPS: {batches / np.mean(time_list[1:]) * 1000**3:.1f}')
+        logger.warning(
+            f"FTL: {time_list[0] / 1000**2:.1f}ms, TPS: {batches / np.mean(time_list[1:]) * 1000**3:.1f}"
+        )
 
         del cache_manager
         logger.info(f"-----------------------------")
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument('--model', type=str, required=True, choices=['llama','qwen'], help='Model name to test (e.g., llama, qwen)')
-    parser.add_argument('--quantize', type=str, default=None, choices=['gptq'], help='Quantization method (e.g., gptq)')
-    parser.add_argument('--batch', type=int, default=1, help='Batch size for testing')
-    parser.add_argument('--path', type=str, default='/data', help='Path to model dir')
-    args = parser.parse_args()
-    test_whole_model(batches=args.batch, model_id=args.model, quantize=args.quantize, model_path=args.path)
 
 if __name__ == "__main__":
-    main()
+    test_whole_model(
+        batches=args.batch,
+        model_id=args.model,
+        quantize=args.quantize,
+        model_path=args.path,
+        chat=args.chat,
+    )

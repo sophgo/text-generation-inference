@@ -8,6 +8,25 @@ WORLD_SIZE = int(os.environ.get("LOCAL_WORLD_SIZE", "1"))
 import sys, time
 from loguru import logger
 
+parser = argparse.ArgumentParser()
+parser.add_argument(
+    "--model",
+    type=str,
+    required=True,
+    choices=["llama", "qwen", "qwen7b"],
+    help="Model name to test (e.g., llama, qwen, qwen7b)",
+)
+parser.add_argument(
+    "--quantize",
+    type=str,
+    default=None,
+    choices=["gptq"],
+    help="Quantization method (e.g., gptq)",
+)
+parser.add_argument("--batch", type=int, default=1, help="Batch size for testing")
+parser.add_argument("--path", type=str, default="/data", help="Path to model dir")
+args = parser.parse_args()
+
 fmt = (
     "<green>[Rank "+str(RANK)+"] {time:HH:mm:ss.SSS}</green> | "
     "<level>{level: <8}</level> | "
@@ -121,13 +140,29 @@ def default_pb_stop_parameters(max_new_tokens=100):
         stop_sequences=[], max_new_tokens=max_new_tokens
     )
 
+def qwen_chat_wrapper(question):
+    res = f"<|im_start|>system\nYou are a helpful assistant.<|im_end|>\n<|im_start|>user\n{question}<|im_end|>\n<|im_start|>assistant\n"
+    return res
 
-def defatult_multi_batch_pb(num_request):
+def llama_chat_wrapper(question):
+    res = f"<s>[INST] <<SYS>>\nYou are a helpful assistant.\n<</SYS>>\n\n{question}[/INST]"
+    return res
+
+CHAT_WRAPPER = {"llama": llama_chat_wrapper, "qwen": qwen_chat_wrapper}
+
+
+def defatult_multi_batch_pb(num_request, chat=False):
     questions = [
         '. ' * max(0, CONTEXT_LEN - 5) + "What is Deep Learning?",
         # "What is TPU?",
         # "Consider a scenario where an autonomous vehicle must make an ethical decision between two unavoidable outcomes: saving the passengers inside the vehicle or protecting pedestrians. Discuss how a large language model (LLM) could be integrated into the vehicle's decision-making system to assist with ethical considerations. What are the potential benefits and limitations of relying on an LLM for such critical decisions?",
     ]*num_request
+    if chat:
+        questions = [CHAT_WRAPPER[args.model](question) for question in questions]
+    else:
+        questions = [
+            ". " * max(0, CONTEXT_LEN - 5) + question for question in questions
+        ]
     requests = []
     for i in range(num_request):
         requests.append(
@@ -147,7 +182,7 @@ def defatult_multi_batch_pb(num_request):
     return batch_pb
 
 
-def test_whole_model(batches=1, model_id="llama", model_path='/data', quantize=None):
+def test_whole_model(batches=1, model_id="llama", model_path='/data', quantize=None, chat=False):
     logger.info(f"Model id: {model_id}, Quantize: {quantize}, Batch: {batches}")
     model = default_llama_model(model_id, quantize, model_path)
     num_blocks = max(1024,(math.ceil((CONTEXT_LEN + DECODE_TOKEN_LEN) / BLOCK_SIZE) * batches))
@@ -170,7 +205,7 @@ def test_whole_model(batches=1, model_id="llama", model_path='/data', quantize=N
             model.dtype,
             model.device,
         )
-        batch_pb = defatult_multi_batch_pb(batches)
+        batch_pb = defatult_multi_batch_pb(batches, chat)
         next_batch = FlashCausalLMBatch.from_pb(
             batch_pb, model.tokenizer, model.dtype, model.device
         )
@@ -208,16 +243,7 @@ def test_whole_model(batches=1, model_id="llama", model_path='/data', quantize=N
         logger.info(f"-----------------------------")
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument('--model', type=str, required=True, choices=['llama','qwen', 'qwen7b'], help='Model name to test (e.g., llama, qwen, qwen7b)')
-    parser.add_argument('--quantize', type=str, default=None, choices=['gptq'], help='Quantization method (e.g., gptq)')
-    parser.add_argument('--batch', type=int, default=1, help='Batch size for testing')
-    parser.add_argument('--path', type=str, default='/data', help='Path to model dir')
-    args = parser.parse_args()
-    test_whole_model(batches=args.batch, model_id=args.model, quantize=args.quantize, model_path=args.path)
-
 if __name__ == "__main__":
-    main()
+    test_whole_model(batches=args.batch, model_id=args.model, quantize=args.quantize, model_path=args.path, chat=args.chat)
 
 # DECODE_TOKEN_LEN=64 torchrun --nproc_per_node 2 --nnodes 1 server/tests/soph_test/test_whole_parallel.py
