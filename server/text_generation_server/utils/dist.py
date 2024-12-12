@@ -15,6 +15,12 @@ if os.getenv("OMPI_COMM_WORLD_RANK"):
 if os.getenv("OMPI_COMM_WORLD_SIZE"):
     WORLD_SIZE = int(os.getenv("OMPI_COMM_WORLD_SIZE"))
 
+import psutil
+cpu_affinity = [RANK]
+cpu_num_prank = len(cpu_affinity)// WORLD_SIZE
+p = psutil.Process(os.getpid())
+p.cpu_affinity(cpu_affinity)
+
 # CUDA memory fraction
 MEMORY_FRACTION = float(os.getenv("CUDA_MEMORY_FRACTION", "1.0"))
 
@@ -103,6 +109,7 @@ def initialize_torch_distributed():
 
 def initialize_torch_distributed_sophon():
     import torch_tpu
+
     # os.environ['OMPI_COMM_WORLD_RANK'] = str(RANK)
     # os.environ['OMPI_COMM_WORLD_SIZE'] = str(WORLD_SIZE)
 
