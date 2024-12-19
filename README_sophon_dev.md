@@ -134,3 +134,8 @@ tests/soph_test/test_whole_model.py 文件将打印一些中间层tensor相关�
 ## 70b 推理
 > 建议设置 `OMP_NUM_THREADS=1`以防止线程过多时切换带来的开销
 
+### 安装PPL
+安装PPL及声明环境变量
+
+```shell
+pip install tpu-ppl -i https://pypi.tuna.tsinghua.edu.cn/simple

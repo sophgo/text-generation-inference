@@ -48,6 +48,9 @@ import time
 import soph_config
 import torch_tpu
 from loguru import logger
+# import ppl
+# import ppl.language as pl
+
 
 @contextmanager
 def no_fp8(weights: Weights):
@@ -241,8 +244,6 @@ def load_oproj(config, prefix: str, weights, layer_id):
         weights=weights,
         bias=False,
     )
-
-
 class SophLlamaRMSNorm(nn.Module):
     def __init__(self, prefix, weights, eps=1e-6):
         super().__init__()
@@ -263,7 +264,6 @@ class SophLlamaRMSNorm(nn.Module):
             self.variance_epsilon,
         )
         return residual
-
 
 class FlashLlamaAttention(torch.nn.Module):
     def __init__(
@@ -469,13 +469,85 @@ class FlashLlamaLayer(nn.Module):
 
         return mlp_buffer, attn_res
 
+# @torch_tpu.jit
+# @ppl.jit
+# def embedding_ppl_kernel(ptr_out, ptr_param, ptr_index,
+#   outer_num:pl.constexpr, inner_num:pl.constexpr, select_num:pl.constexpr, index_num:pl.constexpr):
+#     core_idx = pl.get_core_index()
+#     core_num = pl.get_core_num()
+
+#     output_shape = [1,1,index_num,inner_num]
+#     param_shape = [1,1,select_num,inner_num]
+#     index_shape = [1,1,index_num,1]
+
+#     ptr_index.set_dtype(pl.pu32_t)
+
+#     output_g = pl.gtensor(output_shape, pl.GLOBAL, ptr_out)
+#     param_g = pl.gtensor(param_shape, pl.GLOBAL, ptr_param)
+#     index_g = pl.gtensor(index_shape, pl.GLOBAL, ptr_index)
+
+#     if (select_num < inner_num):
+#       inner_slice = pl.cast((inner_num  + core_num - 1) // core_num, pl.int32)
+#       real_inner_slice = min(inner_slice, inner_num - core_idx * inner_slice)
+#       if real_inner_slice > 0:
+#         output_slice_shape = [1,1,index_num, real_inner_slice]
+#         param_slice_shape = [1,1,select_num,real_inner_slice]
+#         offset = [0,0,0,core_idx * inner_slice]
+
+
+#         pl.dma.gather_h(output_g.sub_view(output_slice_shape, offset), param_g.sub_view(param_slice_shape, offset), index_g, 0)
+#     else:
+#       index_slice = pl.cast((index_num + core_num - 1) // core_num, pl.int32)
+#       allocated_core = pl.cast((index_num + index_slice - 1) // index_slice, pl.int32)
+#       real_index_slice = min(index_slice, index_num - core_idx * index_slice)
+
+#       if core_idx < allocated_core:
+#         output_slice_shape = [1,1,real_index_slice,inner_num]
+#         index_slice_shape = [1,1,real_index_slice,1]
+#         offset = [0,0,core_idx * index_slice,0]
+
+#         pl.dma.gather_h(output_g.sub_view(output_slice_shape, offset), param_g, index_g.sub_view(index_slice_shape, offset))
 class SophTensorEmbedding(nn.Module):
     def __init__(self, prefix: str, weights):
         super().__init__()
         self.weight = weights.get_tensor(f"{prefix}.weight")
+    
+    # def embedding_kernel(self, input, weight):
+    #     module = ppl.pl_extension.load("embedding.pl", "embedding_kernel")
+    #     in_shape = input.shape
+    #     weight_shape = weight.shape
+    #     out_shape = (in_shape[0], weight_shape[1])
+
+    #     out_num = 1
+    #     inner_num = weight_shape[1]
+    #     select_num = weight_shape[0]
+    #     index_num = in_shape[0]
+
+    #     out = torch.empty(out_shape, dtype = weight.dtype, device = input.device)
+    #     torch_tpu.CallCppDynLib(module[1], "embedding_kernel", out, weight, input ,out_num, inner_num, select_num, index_num, 0)
+    #     print("ppl c++ interface")
+    #     return out
+
+    # def embedding_kernel_python(self, input, weight):
+    #     # need export CHIP=bm1690
+    #     in_shape = input.shape
+    #     weight_shape = weight.shape
+    #     out_shape = (in_shape[0], weight_shape[1])
+
+    #     out_num = 1
+    #     inner_num = weight_shape[1]
+    #     select_num = weight_shape[0]
+    #     index_num = in_shape[0]
+
+    #     out = torch.empty(out_shape, dtype = weight.dtype, device = input.device)
+    #     embedding_ppl_kernel[(8,)](out, weight, input, out_num, inner_num, select_num, index_num)
+    #     print("ppl python interface")
+    #     return out
 
     def forward(self, input: torch.Tensor) -> torch.Tensor:
         out = torch.nn.functional.embedding(input, self.weight)
+        # out = self.embedding_kernel(input, self.weight)
+        # out = self.embedding_kernel_python(input, self.weight)
 
         return out
 
