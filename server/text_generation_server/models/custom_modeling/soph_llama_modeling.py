@@ -373,9 +373,9 @@ class SophLlamaMLP(nn.Module):
             self.down_qzeros = weights.get_sharded(f"{prefix}.down_proj.qzeros",dim = 0, to_dtype=False)
             self.down_scales = weights.get_sharded(f"{prefix}.down_proj.scales",dim = 0, to_dtype=False)
         else:
-            self.up_weight = weights.get_sharded(f"{prefix}.up_proj.weight", dim=0, to_device=False).transpose(0,1).contiguous().to('tpu')
-            self.gate_weight = weights.get_sharded(f"{prefix}.gate_proj.weight", dim=0, to_device=False).transpose(0,1).contiguous().to('tpu')
-            self.down_weight = weights.get_sharded(f"{prefix}.down_proj.weight", dim=1, to_device=False).transpose(0,1).contiguous().to('tpu')
+            self.up_weight = weights.get_sharded(f"{prefix}.up_proj.weight", dim=0)
+            self.gate_weight = weights.get_sharded(f"{prefix}.gate_proj.weight", dim=0)
+            self.down_weight = weights.get_sharded(f"{prefix}.down_proj.weight", dim=1).transpose(0,1).contiguous()
 
         self.process_group = weights.process_group
 
