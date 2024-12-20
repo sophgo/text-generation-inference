@@ -15,11 +15,12 @@ if os.getenv("OMPI_COMM_WORLD_RANK"):
 if os.getenv("OMPI_COMM_WORLD_SIZE"):
     WORLD_SIZE = int(os.getenv("OMPI_COMM_WORLD_SIZE"))
 
-import psutil
-cpu_affinity = [RANK]
-cpu_num_prank = len(cpu_affinity)// WORLD_SIZE
-p = psutil.Process(os.getpid())
-p.cpu_affinity(cpu_affinity)
+def set_rank_affinity():
+    import psutil
+    cpu_affinity = [RANK]
+    cpu_num_prank = len(cpu_affinity)// WORLD_SIZE
+    p = psutil.Process(os.getpid())
+    p.cpu_affinity(cpu_affinity)
 
 # CUDA memory fraction
 MEMORY_FRACTION = float(os.getenv("CUDA_MEMORY_FRACTION", "1.0"))
@@ -123,6 +124,7 @@ def initialize_torch_distributed_sophon():
     if WORLD_SIZE == 1:
         return FakeGroup(RANK, WORLD_SIZE), RANK, WORLD_SIZE, chip_map
     else:
+        set_rank_affinity()
         if os.getenv("DEBUG", None) == "1":
             return FakeGroup(RANK, WORLD_SIZE), RANK, WORLD_SIZE, chip_map
 
