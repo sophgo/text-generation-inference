@@ -131,7 +131,7 @@ def llama_chat_wrapper(question):
     res = f"<s>[INST] <<SYS>>\nYou are a helpful assistant.\n<</SYS>>\n\n{question}[/INST]"
     return res
 
-CHAT_WRAPPER = {"llama": llama_chat_wrapper, "qwen": qwen_chat_wrapper}
+CHAT_WRAPPER = {"llama": llama_chat_wrapper, "qwen": qwen_chat_wrapper, "qwen7b": qwen_chat_wrapper}
 
 
 def defatult_multi_batch_pb(num_request, mode="chat"):
