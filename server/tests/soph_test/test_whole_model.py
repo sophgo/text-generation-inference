@@ -57,7 +57,7 @@ def default_llama_model(model, quantize, path):
             "default": {"model_id": "llama-2-7b-chat-hf", "dtype": "float16"},
         },
         "qwen": {
-            "gptq": {"model_id": "Qwen2-7B-Instruct-GPTQ-Int4", "dtype": "bfloat16"},
+            "gptq": {"model_id": "Qwen2-7B-Instruct-GPTQ-Int4", "dtype": "float16"},
             "default": {"model_id": "Qwen2-7B", "dtype": "bfloat16"},
         },
     }
