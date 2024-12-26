@@ -13,8 +13,8 @@ parser.add_argument(
     "--model",
     type=str,
     required=True,
-    choices=["llama", "qwen", "qwen7b"],
-    help="Model name to test (e.g., llama, qwen, qwen7b)",
+    choices=["llama", "qwen", "qwen7b", "llama3", "llama3-8b"],
+    help="Model name to test (e.g., llama, qwen, qwen7b, llama3, llama3-8b)",
 )
 parser.add_argument(
     "--quantize",
@@ -82,6 +82,14 @@ def default_llama_model(model, quantize, path):
         "qwen7b": {
             "gptq": {"model_id": "Qwen2-7B-Instruct-GPTQ-Int4", "dtype": "float16"},
             "default": {"model_id": "Qwen2-7B-Instruct", "dtype": "bfloat16"}
+        },
+        "llama3": {
+            "gptq": {"model_id": "Meta-Llama-3-70B-Instruct-GPTQ-Int4", "dtype": "float16"},
+            "default": {"model_id": "Llama-3.1-70B-Instruct", "dtype": "float16"}
+        },
+        "llama3-8b": {
+            "gptq": {"model_id": "Meta-Llama-3-8B-Instruct-GPTQ-Int4", "dtype": "float16"},
+            "default": {"model_id": "Meta-Llama-3.1-8B", "dtype": "float16"}
         }
     }
     model_info = model_configs.get(model, {}).get(quantize, model_configs.get(model, {}).get("default"))
@@ -131,7 +139,7 @@ def llama_chat_wrapper(question):
     res = f"<s>[INST] <<SYS>>\nYou are a helpful assistant.\n<</SYS>>\n\n{question}[/INST]"
     return res
 
-CHAT_WRAPPER = {"llama": llama_chat_wrapper, "qwen": qwen_chat_wrapper, "qwen7b": qwen_chat_wrapper}
+CHAT_WRAPPER = {"llama": llama_chat_wrapper, "qwen": qwen_chat_wrapper, "qwen7b": qwen_chat_wrapper, "llama3": llama_chat_wrapper, "llama3-8b": llama_chat_wrapper}
 
 
 def defatult_multi_batch_pb(num_request, mode="chat"):
