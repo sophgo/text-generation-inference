@@ -29,7 +29,7 @@ COPY server server
 COPY models /data
 
 # python env
-RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3.10 python3-pip libomp-dev libgomp1 jq \
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3.10 python3-pip libomp-dev libgomp1 jq pandoc \
  && update-alternatives --install /usr/bin/python python /usr/bin/python3.10 1 \
  && update-alternatives --install /usr/bin/pip pip /usr/bin/pip3 1 \
  && apt-get auto-remove \
