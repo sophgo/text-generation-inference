@@ -253,7 +253,7 @@ class HeterogeneousNextTokenChooser:
     ):
         from loguru import logger
         # we does not support temperature, top_k, top_p and typical_p now
-        logger.warning(f'We does not support parameter \'temperature\', \'top_k\', \'top_p\' and \'typical_p\' now. All will be reset!')
+        logger.warning(f'We do not support parameters \'temperature\', \'top_k\', \'top_p\' and \'typical_p\' currently. All will be reset!')
         temperature = [1.0 for _ in range(len(temperature))]
         top_k = [0 for _ in range(len(top_k))]
         top_p = [1.0 for _ in range(len(top_p))]
