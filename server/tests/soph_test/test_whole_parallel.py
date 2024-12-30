@@ -140,18 +140,19 @@ def llama_chat_wrapper(question):
     return res
 
 CHAT_WRAPPER = {"llama": llama_chat_wrapper, "qwen": qwen_chat_wrapper, "qwen7b": qwen_chat_wrapper, "llama3": llama_chat_wrapper, "llama3-8b": llama_chat_wrapper}
+CHAT_WRAPPER_TOKEN_NUM = {"llama": 27, "qwen": 19, "qwen7b":19, "llama3": 27, "llama3-8b": 27}
 
 
 def defatult_multi_batch_pb(num_request, mode="chat"):
     questions = [
-        '. ' * max(0, CONTEXT_LEN - 5) + "What is Deep Learning?",
+        "What is Deep Learning?",
         # "What is TPU?",
         # "Consider a scenario where an autonomous vehicle must make an ethical decision between two unavoidable outcomes: saving the passengers inside the vehicle or protecting pedestrians. Discuss how a large language model (LLM) could be integrated into the vehicle's decision-making system to assist with ethical considerations. What are the potential benefits and limitations of relying on an LLM for such critical decisions?",
     ]*num_request
     if mode == "chat":
-        questions = [CHAT_WRAPPER[args.model](question) for question in questions]
+        questions = [CHAT_WRAPPER[args.model](". " * max(0, CONTEXT_LEN - 5 - CHAT_WRAPPER_TOKEN_NUM[args.model]) + question) for question in questions]
     elif mode == "generation":
-        questions = questions
+        questions = [". " * max(0, CONTEXT_LEN - 5) + question for question in questions]
     logger.info(f"Questions: {questions}")
 
     requests = []
@@ -176,7 +177,8 @@ def defatult_multi_batch_pb(num_request, mode="chat"):
 def test_whole_model(batches=1, model_id="llama", model_path='/data', quantize=None, mode="chat"):
     logger.info(f"Model id: {model_id}, Quantize: {quantize}, Batch: {batches}")
     model = default_llama_model(model_id, quantize, model_path)
-    num_blocks = max(1024,(math.ceil((CONTEXT_LEN + DECODE_TOKEN_LEN) / BLOCK_SIZE) * batches))
+    chat_token_num = CHAT_WRAPPER_TOKEN_NUM[model_id] if (mode == "chat") else 0
+    num_blocks = max(1024,(math.ceil((CONTEXT_LEN + DECODE_TOKEN_LEN + chat_token_num) / BLOCK_SIZE) * batches))
     enable_profile = soph_config.ENABLE_PROFILE
     book_keeping = soph_config.PROFILE_BOOK_KEEPING
     decode_only = soph_config.PROFILE_DECODE_ONLY
