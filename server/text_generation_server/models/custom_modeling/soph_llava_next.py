@@ -51,7 +51,7 @@ def unpad_image(tensor, original_size):
 
     Args:
         tensor (`torch.Tensor`):
-            The image tensor, assumed to be of shape (num_channels, height, width).
+            The image tensor, assumed to be of shape (height, width, num_channels).
         original_size (`tuple`):
             The original size of the image (height, width).
 
@@ -59,7 +59,7 @@ def unpad_image(tensor, original_size):
         `torch.Tensor`: The unpadded image tensor.
     """
     original_height, original_width = original_size
-    current_height, current_width = tensor.shape[1:]
+    current_height, current_width = tensor.shape[:-1]
 
     original_aspect_ratio = original_width / original_height
     current_aspect_ratio = current_width / current_height
@@ -68,12 +68,12 @@ def unpad_image(tensor, original_size):
         scale_factor = current_width / original_width
         new_height = int(original_height * scale_factor)
         padding = (current_height - new_height) // 2
-        unpadded_tensor = tensor[:, padding : current_height - padding, :]
+        unpadded_tensor = tensor[padding : current_height - padding, :, :]
     else:
         scale_factor = current_height / original_height
         new_width = int(original_width * scale_factor)
         padding = (current_width - new_width) // 2
-        unpadded_tensor = tensor[:, :, padding : current_width - padding]
+        unpadded_tensor = tensor[:, padding : current_width - padding, :]
 
     return unpadded_tensor
 
@@ -242,20 +242,24 @@ class LlavaNextForConditionalGeneration(nn.Module):
                     image_feature = image_feature.view(
                         num_patch_height, num_patch_width, height, width, -1
                     )
-                    image_feature = image_feature.permute(4, 0, 2, 1, 3).contiguous()
-                    image_feature = image_feature.flatten(1, 2).flatten(2, 3)
+                    image_feature = image_feature.permute(0, 2, 1, 3, 4).contiguous()
+                    image_feature = image_feature.flatten(0, 1).flatten(1, 2)
                     image_feature = unpad_image(image_feature, image_sizes[image_idx])
 
+                    # image_feature = image_feature.permute(1, 2, 0).contiguous()
                     image_feature = torch.cat(
                         (
                             image_feature,
-                            self.image_newline[:, None, None].expand(
-                                *image_feature.shape[:-1], 1
+                            self.image_newline[None, None, :].expand(
+                                image_feature.shape[0], 1, image_feature.shape[-1]
+                            # self.image_newline[:, None, None].expand(
+                            #     *image_feature.shape[:-1], 1
                             ),
                         ),
-                        dim=-1,
+                        dim=1,
                     )
-                    image_feature = image_feature.flatten(1, 2).transpose(0, 1)
+                    image_feature = image_feature.flatten(0, 1)
+                    # image_feature = image_feature.flatten(1, 2).transpose(0, 1)
                     image_feature = torch.cat(
                         (base_image_feature, image_feature), dim=0
                     )
