@@ -15,6 +15,7 @@ from text_generation_server.models.flash_causal_lm import (
 from text_generation_server.models.globals import PREFIX_CACHING, ATTENTION
 from loguru import logger
 from text_generation_server.utils.log import log_master
+from text_generation_server.utils.import_utils import SYSTEM
 from transformers import AutoProcessor
 from text_generation_server.layers.attention import Seqlen
 from text_generation_server.models.metadata_kernels import block_tables_to_ragged
@@ -321,7 +322,10 @@ class VlmCausalLMBatch(FlashCausalLMBatch):
             else:
                 batch.pixel_attention_mask = None
             if "image_sizes" in image_inputs:
-                batch.image_sizes = image_inputs["image_sizes"].to(device=device)
+                if SYSTEM == "sophtpu":
+                    batch.image_sizes = image_inputs["image_sizes"].cpu()
+                else:
+                    batch.image_sizes = image_inputs["image_sizes"].to(device=device)
             else:
                 batch.image_sizes = None
             if "image_grid_thw" in image_inputs:

@@ -19,7 +19,16 @@ question_list = ['What is shown in this image?', 'Tell a story based on the imag
 def get_pic(img_path):
     with open(img_path, "rb") as image_file:
         encoded_string = base64.b64encode(image_file.read())
-    return f"data:image/png;base64,{encoded_string.decode('utf-8')}"
+    file_extension = img_path.lower().split('.')[-1]
+    img_type = {
+        'jpg': 'image/jpeg',
+        'jpeg': 'image/jpeg',
+        'png': 'image/png',
+    }
+    mimetype = img_type.get(file_extension)
+    if mimetype is None:
+        raise ValueError(f"Unsupported image format: {img_path}")
+    return f"data:{mimetype};base64,{encoded_string}"
 
 def test_client_llava(url, img_path, question, max_new_tokens):
     #from huggingface_hub import InferenceClient
@@ -35,8 +44,8 @@ def test_client_llava(url, img_path, question, max_new_tokens):
 def main_client():
     parser = argparse.ArgumentParser()
     parser.add_argument('--url', type=str, default="http://0.0.0.0:80/", help='URL of the server')
-    parser.add_argument('--image', type=str, default='images/chicken_on_money.png', help='Path to input image')
-    parser.add_argument('--text', type=str, default=question_list[0], help='Prompt text about the image')
+    parser.add_argument('--image', type=str, default='images/chicken_on_money.png', help='Path to input image. (Supported image formats: png, jpg/jpeg)')
+    parser.add_argument('--text', type=str, default=question_list[0], help='Prompt text for the image')
     parser.add_argument('--max_new_tokens', type=int, default=20, help='Max number of tokens to generate')
     args = parser.parse_args()
     test_client_llava(url=args.url, img_path=args.image, question=args.text, max_new_tokens=args.max_new_tokens)

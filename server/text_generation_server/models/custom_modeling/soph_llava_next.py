@@ -144,7 +144,16 @@ class LlavaNextForConditionalGeneration(nn.Module):
         #logger.info(f"***inputs_embeds[mask], {inputs_embeds[mask]}")
         # Let's pray we have enabled enough slots !
         try:
+            """
             inputs_embeds[mask] = image_features.view(-1, image_features.shape[-1])
+            """
+            #Note: replace the above line with following code to avoid moving data to cpu!
+            start_idx = (mask == True).argmax().item()
+            insert_image_feature = image_features.view(-1, image_features.shape[-1])
+            logger.info(f"image_features.view(-1, image_features.shape[-1]).shape: {image_features.view(-1, image_features.shape[-1]).shape}")
+            end_idx = start_idx + insert_image_feature.shape[0]
+            inputs_embeds = torch.cat((inputs_embeds[:start_idx], insert_image_feature, inputs_embeds[end_idx:]), dim=0)
+            #inputs_embeds[start_idx:end_idx] = insert_image_feature
         except Exception as e:
             raise RuntimeError(
                 f"Cannot fill images right now. If error happens at warmup, make sure you have enough `--max-input-tokens`  to handle images. If error happens at regular runtime, please fill in an issue: {e}"
@@ -196,11 +205,10 @@ class LlavaNextForConditionalGeneration(nn.Module):
                 raise RuntimeError(
                     f"Strategy `{self.config.vision_feature_select_strategy}` is not supported/valid."
                 )
-            
             mlp_out = torch.empty(selected_image_feature.shape[0], selected_image_feature.shape[1], self.multi_modal_projector.w2.shape[1], dtype=self.multi_modal_projector.w1.dtype, device = 'tpu')
             image_features = self.multi_modal_projector(mlp_out, selected_image_feature)
             logger.info(f"***multi_modal_projector finished, start postprocessing and mering text + image ***")
-            
+
             # split up image_features for each of the individual images
             # hence we get a list of image_features, each of shape (5, num_patches, hidden_size)
             # if we assume each image has 5 image features (base image + 4 patches)
@@ -262,7 +270,6 @@ class LlavaNextForConditionalGeneration(nn.Module):
             inputs_embeds = self._merge_input_ids_with_image_features(
                 input_ids, inputs_embeds, image_features
             )
-
         hidden_states = self.text_model.model(
             inputs_embeds=inputs_embeds,
             position_ids=position_ids,
@@ -280,4 +287,5 @@ class LlavaNextForConditionalGeneration(nn.Module):
             hidden_states = hidden_states[lm_head_indices]
         logits, speculative_logits = self.text_model.lm_head(hidden_states)
         #logger.info(f'***Text_model.model finished, returning***')
+
         return logits, speculative_logits

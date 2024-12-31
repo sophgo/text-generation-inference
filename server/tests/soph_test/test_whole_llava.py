@@ -33,11 +33,20 @@ logger.add(log_file, level=soph_config.SLOG_LEVEL)
 
 DECODE_TOKEN_LEN = soph_config.DECODE_TOKEN_LEN
 
-def get_pic(img_path):
-    with open(img_path, "rb") as image_file:
+question_list = ['What is shown in this image?', 'Tell a story based on the image.']
+def get_pic(img_pth):
+    with open(img_pth, "rb") as image_file:
         encoded_string = base64.b64encode(image_file.read())
-    return f"data:image/png;base64,{encoded_string.decode('utf-8')}"
-
+    file_extension = img_pth.lower().split('.')[-1]
+    img_type = {
+        'jpg': 'image/jpeg',
+        'jpeg': 'image/jpeg',
+        'png': 'image/png',
+    }
+    mimetype = img_type.get(file_extension)
+    if mimetype is None:
+        raise ValueError(f"Unsupported image format: {img_pth}")
+    return f"data:{mimetype};base64,{encoded_string}"
 
 def default_llava_model(model_pth):
     model_id = model_pth
@@ -71,18 +80,17 @@ def default_pb_stop_parameters(max_new_tokens=20):
         stop_sequences=[], max_new_tokens=max_new_tokens
     )
 
-def defatult_multi_batch_pb(num_request, img_path):
-    image_path = img_path
+def defatult_multi_batch_pb(num_request, img_pth, question):
     image_instance = generate_pb2.Image()
-    image_instance.data = open(image_path, "rb").read()
+    image_instance.data = open(img_pth, "rb").read()
     image_instance.mimetype = "image/jpeg"
 
     img_chunk = generate_pb2.InputChunk(image=image_instance)
     txt_head_chunk = generate_pb2.InputChunk(text = "User:")
-    txt_tail_chunk = generate_pb2.InputChunk(text = "What is shown in this image?")
+    txt_tail_chunk = generate_pb2.InputChunk(text = question)
     #Note: for VLM unit test, adjust the chunk list contents to fit the format requirements of different VLMs
     #input_chunks=generate_pb2.Input(chunks=[txt_head_chunk, img_chunk, txt_tail_chunk])
-    input_str = f"User:![]({get_pic(image_path)})What is shown in this image?"
+    input_str = f"User:![]({get_pic(img_pth)}){question}"
 
     #prepare request to generate a batch
     requests = []
@@ -104,10 +112,10 @@ def defatult_multi_batch_pb(num_request, img_path):
     return batch_pb
 
 
-def test_whole_model(model_pth, img_pth):
+def test_whole_model(model_pth, img_pth, question, max_new_tokens, num_batches):
     model = default_llava_model(model_pth)
     num_blocks = 1024
-    batches = 1
+    batches = num_batches
     enable_profile = soph_config.ENABLE_PROFILE
     book_keeping = soph_config.PROFILE_BOOK_KEEPING
     decode_only = soph_config.PROFILE_DECODE_ONLY
@@ -118,7 +126,7 @@ def test_whole_model(model_pth, img_pth):
             time.sleep(2)
             torch_tpu.tpu.optimer_utils.OpTimer_reset()
             #if not decode_only and enable_profile:
-            #torch.ops.my_ops.enable_profile(max_record_num, True)
+            #    torch.ops.my_ops.enable_profile(max_record_num, True)
         cache_manager = model.init_kv_cache(
             num_blocks,
             model.num_layers,
@@ -127,7 +135,7 @@ def test_whole_model(model_pth, img_pth):
             model.dtype,
             model.device,
         )
-        batch_pb = defatult_multi_batch_pb(batches, img_pth)
+        batch_pb = defatult_multi_batch_pb(batches, img_pth, question)
         next_batch = VlmCausalLMBatch.from_pb_processor(
             batch_pb, model.tokenizer, model.processor, model.model.config, model.dtype, model.device
         )
@@ -160,12 +168,15 @@ def test_whole_model(model_pth, img_pth):
         logger.info(f"-----------------------------")
 
 
-def main():
+def main_test():
     parser = argparse.ArgumentParser()
     parser.add_argument('--model', type=str, default='/data/llava-v1.6-vicuna-7b/', help='Path to model weights')
-    parser.add_argument('--image', type=str, default='images/chicken_on_money.png', help='Path to input image')
+    parser.add_argument('--image', type=str, default='images/chicken_on_money.png', help='Path to input image. (Supported image formats: png, jpg/jpeg)')
+    parser.add_argument('--text', type=str, default=question_list[0], help='Prompt text for the image')
+    parser.add_argument('--max_new_tokens', type=int, default=20, help='Max number of tokens to generate')
+    parser.add_argument('--num_batches', type=int, default=1, help='Number of batches to generate')
     args = parser.parse_args()
-    test_whole_model(model_pth=args.model, img_pth=args.image)
+    test_whole_model(model_pth=args.model, img_pth=args.image, question=args.text,  max_new_tokens=args.max_new_tokens, num_batches=args.num_batches)
 
 if __name__ == "__main__":
-    main()
+    main_test()
