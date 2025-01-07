@@ -46,7 +46,7 @@ def get_pic(img_pth):
     mimetype = img_type.get(file_extension)
     if mimetype is None:
         raise ValueError(f"Unsupported image format: {img_pth}")
-    return f"data:{mimetype};base64,{encoded_string}"
+    return f"data:{mimetype};base64,{encoded_string.decode('utf-8')}"
 
 def default_llava_model(model_pth):
     model_id = model_pth

@@ -28,7 +28,7 @@ def get_pic(img_path):
     mimetype = img_type.get(file_extension)
     if mimetype is None:
         raise ValueError(f"Unsupported image format: {img_path}")
-    return f"data:{mimetype};base64,{encoded_string}"
+    return f"data:{mimetype};base64,{encoded_string.decode('utf-8')}"
 
 def test_client_llava(url, img_path, question, max_new_tokens):
     #from huggingface_hub import InferenceClient
