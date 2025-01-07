@@ -2,7 +2,7 @@
 
 本项目在[TGI v2.2.0版本](https://github.com/huggingface/text-generation-inference/releases/tag/v2.2.0)上支持 Llama2 使用 Sophon TPU SG2260进行推理。
 
-目前支持 Llama2 7B/70B，Qwen2 7B/72B 单芯/双芯推理
+目前支持 Llama2 7B/70B，Qwen2 7B/72B，Llama3.1-8B，Llama3.1-70B，LLaVA模型推理
 
 ## Release 地址
 
@@ -47,16 +47,14 @@ docker build -t soph_tgi:0.2-slim -f Dockerfile_sophon_slim .
 
 SOPHGO官网或者FTP服务器下载tpuv7_runtime安装包，并根据其中《TPUV7-RUNTIME快速入门指南.pdf》在host进行安装
 
-下面同样提供了免安装版本，参考 《启动 Llama2 推理服务》章节
 
-
-## 部署 Llama2 推理服务
+## 部署模型推理服务
 
 如果运行单测或者性能测试，请参考《单测/性能测试》
 
-### docker 启动 Llama2 推理服务
+### docker 启动模型推理服务
 
-docker 启动 Llama2 推理服务，将`模型权重`、`运行时目录`和`device`映射到docker容器中
+docker 启动模型推理服务，将`模型权重`、`运行时目录`和`device`映射到docker容器中
 
 #### Cmodel 推理
 
@@ -91,7 +89,7 @@ docker容器创建后将自动启动TGI服务，在服务启动成功后可向�
 curl 127.0.0.1:8080/generate -X POST -d '{"inputs":"What is Deep Learning?","parameters":{"max_new_tokens":20}}' -H 'Content-Type: application/json'
 ```
 
-其中，你可以设置最大生成token数量 `max_new_tokens`
+其中，可以设置最大生成token数量 `max_new_tokens`
 
 ### Chat模式
 
@@ -126,11 +124,6 @@ TGI服务启动成功后会在`logs/sophlog_0.log`文件中记录推理过程的
 ```shell
 docker exec <CONTAINER_NAME> tail -f logs/sophlog_0.log
 ```
-
-
-## 项目代码发布地址
-
-GitHub项目地址：https://github.com/sophgo/sophon-tgi （**GitHub代码仓暂不可用**，请移步 Gerrit 仓库 `	text-generation-inference`）
 
 
 ## 单测/性能测试
@@ -229,3 +222,58 @@ text-generation-launcher --model-id /data/llava-v1.6-vicuna-7b/  --hostname 0.0.
 ```python
 test_client_llava.py [--url URL] [--image IMAGE] [--text TEXT] [--max_new_tokens MAX_NEW_TOKENS]
 ```
+
+## 准确率测试
+目前支持在`MMLU`和`C-Eval`两个数据集上对TGI服务进行端到端准确率测试。
+
+如果使用该项目提供的准确性测试脚本，需要在host端安装一些python依赖包：
+```shell
+pip install -r evaluation/requirements.txt
+```
+
+### 准备测试数据集
+
+MMLU数据集下载地址：
+https://people.eecs.berkeley.edu/~hendrycks/data.tar
+
+```shell
+wget https://huggingface.co/datasets/ceval/ceval-exam/resolve/main/ceval-exam.zip
+mkdir -p data/ceval
+mv ceval-exam.zip data/ceval
+cd data/ceval; unzip ceval-exam.zip
+```
+
+C-Eval数据集下载地址：
+https://huggingface.co/datasets/ceval/ceval-exam/resolve/main/ceval-exam.zip
+
+```shell
+wget https://people.eecs.berkeley.edu/~hendrycks/data.tar
+mkdir -p data/mmlu
+mv data.tar data/mmlu
+cd data/mmlu; tar xf data.tar
+```
+
+### 启动TGI服务
+
+按照章节 [部署推理服务](#部署推理服务) 通过docker启动TGI推理服务，服务启动成功后可进行准确性测试。
+
+### 准确率测试
+
+进入`evaluation`目录执行对应脚本可进行准确性测试，可以执行如下命令查看脚本参数：
+
+```shell
+python3 evaluation_xxx.py --help
+```
+
+以下是一些具体示例：
+```shell
+python eval/evaluate_mmlu.py -d data/mmlu/data/ -s results/mmlu/ --ip 127.0.0.1 --port 8080
+python eval/evaluate_chat_mmlu.py -d data/mmlu/data/ -s results/mmlu_chat/ --ip 127.0.0.1 --port 8080
+python eval/evaluatet_ceval.py -d data/ceval/ -s results/ceval/ --ip 127.0.0.1 --port 8080
+python eval/evaluate_chat_ceval.py -d data/ceval/ -s results/ceval_chat/ --ip 127.0.0.1 --port 8080
+
+```
+
+Chat模式 VS Generation模式：
+- Generation模式只会生成一个token，即答案选项。
+- Chat模式会生成整个推理过程，包含答案选项。
