@@ -116,17 +116,15 @@ def initialize_torch_distributed_sophon():
 
     # assert WORLD_SIZE <= torch_tpu.tpu.device_count(), "Each process is one tpu"
     options = torch_tpu.ProcessGroupSCCLOptions()
-    # chip_map = get_chip_map()
-    chip_map = soph_config.CHIP_MAP
-    options.chip_map = chip_map
-    torch_tpu.tpu.set_device(chip_map[RANK])
+    torch_tpu.tpu.set_chip_map(options, use_rank_table=False)
+    torch_tpu.tpu.set_device(options.chip_map[RANK])
 
     if WORLD_SIZE == 1:
-        return FakeGroup(RANK, WORLD_SIZE), RANK, WORLD_SIZE, chip_map
+        return FakeGroup(RANK, WORLD_SIZE), RANK, WORLD_SIZE, options.chip_map
     else:
         set_rank_affinity()
         if os.getenv("DEBUG", None) == "1":
-            return FakeGroup(RANK, WORLD_SIZE), RANK, WORLD_SIZE, chip_map
+            return FakeGroup(RANK, WORLD_SIZE), RANK, WORLD_SIZE, options.chip_map
 
         if not torch.distributed.is_initialized():
             # Call the init process.
@@ -141,4 +139,4 @@ def initialize_torch_distributed_sophon():
         else:
             logger.warning("torch.distributed is already initialized.")
 
-        return torch.distributed.group.WORLD, RANK, WORLD_SIZE, chip_map
+        return torch.distributed.group.WORLD, RANK, WORLD_SIZE, options.chip_map

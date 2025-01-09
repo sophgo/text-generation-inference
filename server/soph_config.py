@@ -19,7 +19,16 @@ ENABLE_PROFILE = int(os.getenv("ENABLE_PROFILE", "0"))
 PROFILE_BOOK_KEEPING = int(os.getenv("PROFILE_BOOK_KEEPING", "1"))
 PROFILE_DECODE_ONLY = int(os.getenv("PROFILE_DECODE_ONLY", "1"))
 
-CHIP_MAP=[int(char) for char in (os.getenv("CHIP_MAP", "01234567")) if char.isdigit()]
+RANK = int(os.getenv("RANK", "0"))
+WORLD_SIZE = int(os.getenv("WORLD_SIZE", "1"))
+
+if os.getenv("OMPI_COMM_WORLD_RANK"):
+    RANK = int(os.getenv("OMPI_COMM_WORLD_RANK"))
+if os.getenv("OMPI_COMM_WORLD_SIZE"):
+    WORLD_SIZE = int(os.getenv("OMPI_COMM_WORLD_SIZE"))
+
+os.environ['LOCAL_WORLD_SIZE']=str(WORLD_SIZE)
+os.environ['LOCAL_RANK']=str(RANK)
 
 # some envs for PLD
 SKIP_H2D = os.getenv("SKIP_H2D", "OFF").upper() == "ON"
