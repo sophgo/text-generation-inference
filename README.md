@@ -164,6 +164,9 @@ cd /usr/src/server
 
 进入docker容器，进入`/usr/src/server`目录
 
+```shell
+source soph_envsetup.sh
+```
 
 ### 测试Llama2-7b/Qwen2-7b模型推理性能
 
