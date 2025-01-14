@@ -205,7 +205,7 @@ class LlavaNextForConditionalGeneration(nn.Module):
                 raise RuntimeError(
                     f"Strategy `{self.config.vision_feature_select_strategy}` is not supported/valid."
                 )
-            mlp_out = torch.empty(selected_image_feature.shape[0], selected_image_feature.shape[1], self.multi_modal_projector.w2.shape[1], dtype=self.multi_modal_projector.w1.dtype, device = 'tpu')
+            mlp_out = torch.empty(selected_image_feature.shape[0], selected_image_feature.shape[1], self.multi_modal_projector.w2.shape[1], dtype=self.multi_modal_projector.w1.dtype, device = selected_image_feature.device)
             image_features = self.multi_modal_projector(mlp_out, selected_image_feature)
             logger.info(f"***multi_modal_projector finished, start postprocessing and mering text + image ***")
 

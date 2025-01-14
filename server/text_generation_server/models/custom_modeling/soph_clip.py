@@ -386,8 +386,8 @@ class CLIPEncoder(nn.Module):
                 [What are attention masks?](../glossary#attention-mask)
         """
         hidden_states = inputs_embeds
-        self.soph_attn_buffer = torch.empty(inputs_embeds.shape[0], inputs_embeds.shape[1], self.num_heads, self.head_size, dtype=inputs_embeds.dtype, device='tpu')
-        self.soph_mlp_buffer = torch.empty_like(inputs_embeds, device='tpu')
+        self.soph_attn_buffer = torch.empty(inputs_embeds.shape[0], inputs_embeds.shape[1], self.num_heads, self.head_size, dtype=inputs_embeds.dtype, device=inputs_embeds.device)
+        self.soph_mlp_buffer = torch.empty_like(inputs_embeds, device=inputs_embeds.device)
         soph_attn_buffer = self.soph_attn_buffer
         soph_mlp_buffer = self.soph_mlp_buffer
 
