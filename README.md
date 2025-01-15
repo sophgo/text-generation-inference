@@ -286,3 +286,24 @@ python eval/evaluate_chat_ceval.py -d data/ceval/ -s results/ceval_chat/ --ip 12
 Chat模式 VS Generation模式：
 - Generation模式只会生成一个token，即答案选项。
 - Chat模式会生成整个推理过程，包含答案选项。
+
+### TGI模型支持列表
+
+LLM model:
+| model         | weight_type | TP | BATCH | CONTEXT_LEN | DECODE_LEN | TPS    |
+|---------------|-------------|----|-------|-------------|------------|--------|
+| Llama2-7B     | fp16        | 1  | 16    | 4096        | 128        | 98.3   |
+| Llama2-7B     | w4a16       | 1  | 16    | 4096        | 128        | 113.2  |
+| Qwen2-7B      | w4a16       | 4  | 16    | 4096        | 128        | 1361.3 |
+| Qwen2-72B     | w4a16       | 8  | 16    | 4096        | 128        | 439.5  |
+| Llama3.1-8B   | w4a16       | 8  | 16    | 4096        | 128        | 1235.7 |
+| Llama3.1-70B  | fp16        | 8  | 8     | 4096        | 128        | 138.8  |
+| Llama3.1-70B  | w4a16       | 8  | 16    | 65536       | 128        | 82.6   |
+
+多模态 model:
+
+| model         | weight_type | TP | BATCH | CONTEXT_LEN | DECODE_LEN | TPS    |
+|---------------|-------------|----|-------|-------------|------------|--------|
+| LLaVA         | fp16        | 1  | 4     | 2938        | 20         | 52.7   |
+
+LLaVa 模型 CONTEXT_LEN 2938指的是imge resolution 640x640→2928 image feature + 10 in text input  
