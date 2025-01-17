@@ -85,12 +85,15 @@ def defatult_multi_batch_pb(num_request, img_pth, question):
     image_instance.data = open(img_pth, "rb").read()
     image_instance.mimetype = "image/jpeg"
 
+    prompt_header = "User:![]("
+    #The following prompt_header may be used to get an optimized inference result.
+    #prompt_header = "A chat between a curious human and an artificial intelligence assistant. The assistant gives helpful, detailed, and polite answers to the human's questions. USER: ![]("
     img_chunk = generate_pb2.InputChunk(image=image_instance)
-    txt_head_chunk = generate_pb2.InputChunk(text = "User:")
+    txt_head_chunk = generate_pb2.InputChunk(text = prompt_header)
     txt_tail_chunk = generate_pb2.InputChunk(text = question)
     #Note: for VLM unit test, adjust the chunk list contents to fit the format requirements of different VLMs
     #input_chunks=generate_pb2.Input(chunks=[txt_head_chunk, img_chunk, txt_tail_chunk])
-    input_str = f"User:![]({get_pic(img_pth)}){question}"
+    input_str = f"{prompt_header}{get_pic(img_pth)}){question}"
 
     #prepare request to generate a batch
     requests = []
@@ -171,7 +174,7 @@ def test_whole_model(model_pth, img_pth, question, max_new_tokens, num_batches):
 def main_test():
     parser = argparse.ArgumentParser()
     parser.add_argument('--model', type=str, default='/data/llava-v1.6-vicuna-7b/', help='Path to model weights')
-    parser.add_argument('--image', type=str, default='images/chicken_on_money.png', help='Path to input image. (Supported image formats: png, jpg/jpeg)')
+    parser.add_argument('--image', type=str, default='/data/images/chicken_on_money.png', help='Path to input image. (Supported image formats: png, jpg/jpeg)')
     parser.add_argument('--text', type=str, default=question_list[0], help='Prompt text for the image')
     parser.add_argument('--max_new_tokens', type=int, default=20, help='Max number of tokens to generate')
     parser.add_argument('--num_batches', type=int, default=1, help='Number of batches to generate')

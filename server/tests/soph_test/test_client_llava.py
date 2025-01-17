@@ -15,7 +15,7 @@ if os.path.exists(log_file):
     os.remove(log_file)
 logger.add(log_file, level=soph_config.SLOG_LEVEL)
 
-question_list = ['What is shown in this image?', 'Tell a story based on the image.']
+question_list = ['What is shown in this image?', 'Can you tell me a very short story based on the image?']
 def get_pic(img_path):
     with open(img_path, "rb") as image_file:
         encoded_string = base64.b64encode(image_file.read())
@@ -36,15 +36,17 @@ def test_client_llava(url, img_path, question, max_new_tokens):
     #for larger max_new_tokens request, need to modify the timeout setting for launched client
     time_out_seconds = 60
     client = Client(endpoint_url, timeout = time_out_seconds)
-    #example concat_prompt string: f"User:![]({get_pic(img_path)})Tell a story based on the image."
+    #A simplified prompt construction to test the inference result.
     concat_prompt = f"User:![]({get_pic(img_path)}){question}"
+    #The following line of constructing prompt may be used to get an optimized inference result.
+    #concat_prompt = f"A chat between a curious human and an artificial intelligence assistant. The assistant gives helpful, detailed, and polite answers to the human's questions. USER: ![]({get_pic(img_path)})\nWhat is shown in this image? ASSISTANT:"
     text = client.generate(concat_prompt, max_new_tokens=max_new_tokens).generated_text
     logger.info(f"Generated text: {text}")
 
 def main_client():
     parser = argparse.ArgumentParser()
     parser.add_argument('--url', type=str, default="http://0.0.0.0:80/", help='URL of the server')
-    parser.add_argument('--image', type=str, default='images/chicken_on_money.png', help='Path to input image. (Supported image formats: png, jpg/jpeg)')
+    parser.add_argument('--image', type=str, default='/data/images/chicken_on_money.png', help='Path to input image. (Supported image formats: png, jpg/jpeg)')
     parser.add_argument('--text', type=str, default=question_list[0], help='Prompt text for the image')
     parser.add_argument('--max_new_tokens', type=int, default=20, help='Max number of tokens to generate')
     args = parser.parse_args()

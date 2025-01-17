@@ -5,7 +5,8 @@
 v2.2.0版本 <https://github.com/huggingface/text-generation-inference/releases/tag/v2.2.0>`__\ 上支持
 Llama2 使用 Sophon TPU SG2260进行推理。
 
-目前支持 Llama2 7B/70B，Qwen2 7B/72B 单芯/双芯推理
+目前支持 Llama2 7B/70B，Qwen2
+7B/72B，Llama3.1-8B，Llama3.1-70B，LLaVA模型推理
 
 Release 地址
 ------------
@@ -56,25 +57,23 @@ Runtime环境
 
 SOPHGO官网或者FTP服务器下载tpuv7_runtime安装包，并根据其中《TPUV7-RUNTIME快速入门指南.pdf》在host进行安装
 
-下面同样提供了免安装版本，参考 《启动 Llama2 推理服务》章节
-
-部署 Llama2 推理服务
---------------------
+部署模型推理服务
+----------------
 
 如果运行单测或者性能测试，请参考《单测/性能测试》
 
-docker 启动 Llama2 推理服务
-~~~~~~~~~~~~~~~~~~~~~~~~~~~
+docker 启动模型推理服务
+~~~~~~~~~~~~~~~~~~~~~~~
 
-docker 启动 Llama2
-推理服务，将\ ``模型权重``\ 、\ ``运行时目录``\ 和\ ``device``\ 映射到docker容器中
+docker
+启动模型推理服务，将\ ``模型权重``\ 、\ ``运行时目录``\ 和\ ``device``\ 映射到docker容器中
 
 Cmodel 推理
 ^^^^^^^^^^^
 
 .. code:: shell
 
-   docker run -td --restart always --name <CONTAINER_NAME> --shm-size 1g -p 8080:80 -v <DATA_PATH>:/data/llama-2-7b-chat-hf -v /opt/tpuv7:/opt/tpuv7 sophon_tgi:0.2-slim --model-id /data/llama-2-7b-chat-hf
+   docker run -td --restart always --name <CONTAINER_NAME> --shm-size 1g -p 8080:80 -v <DATA_PATH>:/data/llama-2-7b-chat-hf -v /opt/tpuv7:/opt/tpuv7 soph_tgi:0.2-slim --model-id /data/llama-2-7b-chat-hf
 
 说明： 1. Cmodel模式下不需要映射device，但需要映射runtime目录 3.
 ``CMODEL_FAST_EXEC=1`` 环境变量可以指定是否用oneDNN加速Cmodel推理
@@ -84,10 +83,12 @@ Device 推理
 
 .. code:: shell
 
-   docker run --privileged -td --restart always --name <CONTAINER_NAME> --shm-size 1g -p 8080:80 -v /dev/:/dev/  -v <DATA_PATH>:/data -v /opt/tpuv7:/opt/tpuv7 sophon_tgi:0.2-slim --model-id /data/llama-2-7b-chat-hf --num-shard <SHARD_NUM>
+   docker run --privileged -td --restart always --name <CONTAINER_NAME> --shm-size 1g -p 8080:80 -v /dev/:/dev/  -v <DATA_PATH>:/data -v /opt/tpuv7:/opt/tpuv7 soph_tgi:0.2-slim --model-id /data/llama-2-7b-chat-hf --num-shard <SHARD_NUM>
 
-说明： 1. Device推理时需要将device和runtime目录映射到docker容器内。 3.
-``SHARD_NUM``
+说明： 1. Device推理时需要将device和runtime目录映射到docker容器内。 2.
+c2c
+topo默认顺序为\ ``0,1,2,3,4,5,6,7``\ ，若实际topo和默认topo不一致，需要在创建docker时添加CHIP_MAP环境变量，如-e
+CHIP_MAP=x,x,x,x 3. ``SHARD_NUM``
 表示使用并行推理的芯片数量，目前在llama2-7b上测试过单芯，在llama2-7b上测试过双芯
 
 docker容器创建后将自动启动TGI服务，在服务启动成功后可向服务器发送POST请求
@@ -104,7 +105,7 @@ docker容器创建后将自动启动TGI服务，在服务启动成功后可向�
 
    curl 127.0.0.1:8080/generate -X POST -d '{"inputs":"What is Deep Learning?","parameters":{"max_new_tokens":20}}' -H 'Content-Type: application/json'
 
-其中，你可以设置最大生成token数量 ``max_new_tokens``
+其中，可以设置最大生成token数量 ``max_new_tokens``
 
 Chat模式
 ~~~~~~~~
@@ -140,13 +141,6 @@ TGI服务启动成功后会在\ ``logs/sophlog_0.log``\ 文件中记录推理过
 .. code:: shell
 
    docker exec <CONTAINER_NAME> tail -f logs/sophlog_0.log
-
-项目代码发布地址
-----------------
-
-GitHub项目地址：https://github.com/sophgo/sophon-tgi
-（\ **GitHub代码仓暂不可用**\ ，请移步 Gerrit 仓库
-``text-generation-inference``\ ）
 
 单测/性能测试
 -------------
@@ -188,6 +182,10 @@ SC11板卡配置
    cd /usr/src/server
 
 进入docker容器，进入\ ``/usr/src/server``\ 目录
+
+.. code:: shell
+
+   source soph_envsetup.sh
 
 测试Llama2-7b/Qwen2-7b模型推理性能
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -234,32 +232,102 @@ Qwen2-72b推理性能
 测试\ `LLaVa-Next (1.6) <https://huggingface.co/llava-hf/llava-v1.6-vicuna-7b-hf>`__ 模型推理性能
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
+测试输入准备
+^^^^^^^^^^^^
+
+1. 准备模型权重 下载模型权重并放置于docker内目录\ ``/data/``\ 下:
+   `LLaVa-Next
+   (1.6) <https://huggingface.co/llava-hf/llava-v1.6-vicuna-7b-hf>`__
+2. 准备输入图片 下载测试图片并放置于docker内目录\ ``/data/iamges/``\ 下:
+   `chicken_on_money.jpg <https://raw.githubusercontent.com/huggingface/text-generation-inference/main/integration-tests/images/chicken_on_money.png>`__
+
 通过单测脚本测试LLaVa-Next推理性能
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 .. code:: python
 
-   DECODE_TOKEN_LEN=20 python3 tests/soph_test/test_whole_llava.py --model /data/llava-v1.6-vicuna-7b/  --image tests/soph_test/images/chicken_on_money.png
+   python tests/soph_test/test_whole_llava.py --model /data/llava-v1.6-vicuna-7b/  --image /data/images/chicken_on_money.png
 
 通过text-generation-launcher启动LLaVa-Next推理
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-1. Launch Server
-
-   Initiate the inference server in TGI docker:
+1. 启动推理服务器 在TGI docker中启动推理服务器：
 
 .. code:: shell
 
    text-generation-launcher --model-id /data/llava-v1.6-vicuna-7b/  --hostname 0.0.0.0 -p 80
 
-2. Launch Client
+2. 启动客户端
 
-   From a separate terminal or console in TGI docker, launch the client.
+   在TGI docker的另一个终端或控制台中，启动客户端。
 
-   **text-generation** library is required for this service. Otherwise
-   you can install it using pip: ``pip install text-generation``. Then
-   running:
+   此服务需要\ **text-generation**\ 库,
+   可以通过pip安装：\ ``pip install text-generation``\ 。然后运行：
 
 .. code:: python
 
-   test_client_llava.py [--url URL] [--image IMAGE] [--text TEXT] [--max_new_tokens MAX_NEW_TOKENS]
+   python test_client_llava.py [--url URL] [--image IMAGE] [--text TEXT] [--max_new_tokens MAX_NEW_TOKENS]
+
+准确率测试
+----------
+
+目前支持在\ ``MMLU``\ 和\ ``C-Eval``\ 两个数据集上对TGI服务进行端到端准确率测试。
+
+如果使用该项目提供的准确性测试脚本，需要在host端安装一些python依赖包：
+
+.. code:: shell
+
+   pip install -r evaluation/requirements.txt
+
+准备测试数据集
+~~~~~~~~~~~~~~
+
+MMLU数据集下载地址：
+https://people.eecs.berkeley.edu/~hendrycks/data.tar
+
+.. code:: shell
+
+   wget https://huggingface.co/datasets/ceval/ceval-exam/resolve/main/ceval-exam.zip
+   mkdir -p data/ceval
+   mv ceval-exam.zip data/ceval
+   cd data/ceval; unzip ceval-exam.zip
+
+C-Eval数据集下载地址：
+https://huggingface.co/datasets/ceval/ceval-exam/resolve/main/ceval-exam.zip
+
+.. code:: shell
+
+   wget https://people.eecs.berkeley.edu/~hendrycks/data.tar
+   mkdir -p data/mmlu
+   mv data.tar data/mmlu
+   cd data/mmlu; tar xf data.tar
+
+启动TGI服务
+~~~~~~~~~~~
+
+按照章节 `部署推理服务 <#部署推理服务>`__
+通过docker启动TGI推理服务，服务启动成功后可进行准确性测试。
+
+.. _准确率测试-1:
+
+准确率测试
+~~~~~~~~~~
+
+进入\ ``evaluation``\ 目录执行对应脚本可进行准确性测试，可以执行如下命令查看脚本参数：
+
+.. code:: shell
+
+   python3 evaluation_xxx.py --help
+
+以下是一些具体示例：
+
+.. code:: shell
+
+   python eval/evaluate_mmlu.py -d data/mmlu/data/ -s results/mmlu/ --ip 127.0.0.1 --port 8080
+   python eval/evaluate_chat_mmlu.py -d data/mmlu/data/ -s results/mmlu_chat/ --ip 127.0.0.1 --port 8080
+   python eval/evaluatet_ceval.py -d data/ceval/ -s results/ceval/ --ip 127.0.0.1 --port 8080
+   python eval/evaluate_chat_ceval.py -d data/ceval/ -s results/ceval_chat/ --ip 127.0.0.1 --port 8080
+
+Chat模式 VS Generation模式： -
+Generation模式只会生成一个token，即答案选项。 -
+Chat模式会生成整个推理过程，包含答案选项。
