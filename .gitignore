@@ -36,3 +36,5 @@ cdm_profile_data_dev*
 *.swp
 
 third-party/*
+
+*.log
