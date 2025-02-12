@@ -80,14 +80,15 @@ def default_pb_stop_parameters(max_new_tokens=20):
         stop_sequences=[], max_new_tokens=max_new_tokens
     )
 
-def defatult_multi_batch_pb(num_request, img_pth, question):
+def defatult_multi_batch_pb(num_request, max_new_tokens, img_pth, question):
     image_instance = generate_pb2.Image()
     image_instance.data = open(img_pth, "rb").read()
     image_instance.mimetype = "image/jpeg"
 
-    prompt_header = "User:![]("
-    #The following prompt_header may be used to get an optimized inference result.
-    #prompt_header = "A chat between a curious human and an artificial intelligence assistant. The assistant gives helpful, detailed, and polite answers to the human's questions. USER: ![]("
+    #prompt_header = "User:![]("
+    #The following prompt_header may will optimize inference result.
+    prompt_header = "A chat between a curious human and an artificial intelligence assistant. \
+                    The assistant gives helpful, detailed, and polite answers to the human's questions. USER: ![]("
     img_chunk = generate_pb2.InputChunk(image=image_instance)
     txt_head_chunk = generate_pb2.InputChunk(text = prompt_header)
     txt_tail_chunk = generate_pb2.InputChunk(text = question)
@@ -108,7 +109,7 @@ def defatult_multi_batch_pb(num_request, img_pth, question):
                 prefill_logprobs=True,
                 #truncate=32,
                 parameters=default_pb_parameters(),
-                stopping_parameters=default_pb_stop_parameters(DECODE_TOKEN_LEN),
+                stopping_parameters=default_pb_stop_parameters(max_new_tokens),
             )
         )
     batch_pb = generate_pb2.Batch(id=1, requests=requests, size=num_request)
@@ -138,13 +139,13 @@ def test_whole_model(model_pth, img_pth, question, max_new_tokens, num_batches):
             model.dtype,
             model.device,
         )
-        batch_pb = defatult_multi_batch_pb(batches, img_pth, question)
+        batch_pb = defatult_multi_batch_pb(batches, max_new_tokens, img_pth, question)
         next_batch = VlmCausalLMBatch.from_pb_processor(
             batch_pb, model.tokenizer, model.processor, model.model.config, model.dtype, model.device
         )
         generated_text = {}
         time_list = []
-        for i in range(DECODE_TOKEN_LEN):
+        for i in range(max_new_tokens):
             os.environ['TOKEN_IDX'] = str(i)
             generate_start = time.time_ns()
             generations, next_batch, (forward_ns, decode_ns) = model.generate_token(
@@ -154,10 +155,9 @@ def test_whole_model(model_pth, img_pth, question, max_new_tokens, num_batches):
             time_list.append(generate_end - generate_start)
             for generation in generations:
                 if i == 0:
-                    #exclude the image token in output
-                    filtered_text = [token for token in generation.prefill_tokens.texts if token != "<image>"]
-                    generated_text[generation.request_id] = " ".join(filtered_text)
-                generated_text[generation.request_id] += generation.tokens.texts[0]
+                    generated_text[generation.request_id] = generation.tokens.texts[0]
+                else:
+                    generated_text[generation.request_id] += generation.tokens.texts[0]
             #logger.info(f"generation: {generations}")
             if next_batch is None:
                 break

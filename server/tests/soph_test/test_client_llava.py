@@ -37,9 +37,10 @@ def test_client_llava(url, img_path, question, max_new_tokens):
     time_out_seconds = 60
     client = Client(endpoint_url, timeout = time_out_seconds)
     #A simplified prompt construction to test the inference result.
-    concat_prompt = f"User:![]({get_pic(img_path)}){question}"
+    #concat_prompt = f"User:![]({get_pic(img_path)}){question}"
     #The following line of constructing prompt may be used to get an optimized inference result.
-    #concat_prompt = f"A chat between a curious human and an artificial intelligence assistant. The assistant gives helpful, detailed, and polite answers to the human's questions. USER: ![]({get_pic(img_path)})\nWhat is shown in this image? ASSISTANT:"
+    concat_prompt = f"A chat between a curious human and an artificial intelligence assistant. The assistant gives helpful, detailed, and polite answers to the human's questions. \
+                    USER: ![]({get_pic(img_path)})\nWhat is shown in this image? ASSISTANT:"
     text = client.generate(concat_prompt, max_new_tokens=max_new_tokens).generated_text
     logger.info(f"Generated text: {text}")
 

@@ -228,7 +228,8 @@ text-generation-launcher --model-id /data/llava-v1.6-vicuna-7b/  --hostname 0.0.
 
 
 ```python
-python test_client_llava.py [--url URL] [--image IMAGE] [--text TEXT] [--max_new_tokens MAX_NEW_TOKENS]
+cd /usr/src/server
+python tests/soph_test/test_client_llava.py --url  http://0.0.0.0:80/ --image /data/images/chicken_on_money.png --text 'What is shown in this image?' --max_new_tokens 20
 ```
 
 ## 准确率测试

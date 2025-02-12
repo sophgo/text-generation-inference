@@ -137,14 +137,8 @@ class LlavaNextForConditionalGeneration(nn.Module):
     ):
         """In place merges in vision_embeddings with inputs_embeds."""
         mask = input_ids == self.config.image_token_index
-        #logger.info(f"***input_ids: {input_ids.shape}; {input_ids}; 32000 num:{(input_ids.cpu() == 32000).sum().item()}")
-        #logger.info(f"***True num: {torch.sum(mask.cpu())}")
-        #logger.info(f"***image_features.shape, {image_features.shape}")
-        #logger.info(f"***inputs_embeds.shape, {inputs_embeds.shape}")
-        #logger.info(f"***inputs_embeds[mask], {inputs_embeds[mask]}")
         # Let's pray we have enabled enough slots !
         try:
-            """
             inputs_embeds[mask] = image_features.view(-1, image_features.shape[-1])
             """
             #Note: replace the above line with following code to avoid moving data to cpu!
@@ -154,6 +148,7 @@ class LlavaNextForConditionalGeneration(nn.Module):
             end_idx = start_idx + insert_image_feature.shape[0]
             inputs_embeds = torch.cat((inputs_embeds[:start_idx], insert_image_feature, inputs_embeds[end_idx:]), dim=0)
             #inputs_embeds[start_idx:end_idx] = insert_image_feature
+            """
         except Exception as e:
             raise RuntimeError(
                 f"Cannot fill images right now. If error happens at warmup, make sure you have enough `--max-input-tokens`  to handle images. If error happens at regular runtime, please fill in an issue: {e}"
