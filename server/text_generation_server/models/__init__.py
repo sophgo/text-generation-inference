@@ -197,7 +197,6 @@ if SYSTEM == 'sophtpu':
     from text_generation_server.models.custom_modeling.soph_qwen2_modeling import (
         Qwen2ForCausalLM,
     )
-    from text_generation_server.models.idefics import IDEFICSSharded
     from text_generation_server.models.custom_modeling.soph_llava_next import (
         LlavaNextForConditionalGeneration,
     )

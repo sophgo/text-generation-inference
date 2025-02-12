@@ -1,7 +1,7 @@
 import os
 import torch
 import soph_config
-
+from torch.distributed import ProcessGroup
 from datetime import timedelta
 from loguru import logger
 from text_generation_server.utils.import_utils import SYSTEM

@@ -24,6 +24,8 @@ elif SYSTEM == "ipex":
         attention,
         paged_attention,
     )
+elif SYSTEM == 'sophtpu':
+    pass
 else:
     raise ImportError(f"System {SYSTEM} doesn't support flash/paged attention")
 

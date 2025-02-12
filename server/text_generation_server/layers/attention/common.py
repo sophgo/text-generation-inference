@@ -40,7 +40,13 @@ class Seqlen:
         # Although FA2 might not want the clamping
         # cu_seqlen_k[0] = 0
         total = self.input_lengths + self.cache_lengths
-        torch.cumsum(total, -1, out=cu_seqlen_k[1:])
+        #*****************************
+        # torch.cumsum(total, -1, out=cu_seqlen_k[1:])
+        #*****************************
+        cu_seqlen_k = cu_seqlen_k.to('cpu')
+        torch.cumsum(total.to('cpu'), -1, out=cu_seqlen_k[1:])
+        cu_seqlen_k = cu_seqlen_k.to(device)
+        #*****************************
 
         self.cu_seqlen_q = cu_seqlen_q
         self.cu_seqlen_k = cu_seqlen_k

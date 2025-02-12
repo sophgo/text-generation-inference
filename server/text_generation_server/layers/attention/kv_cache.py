@@ -113,6 +113,19 @@ class KVCache:
                     device=device,
                 ),
             )
+        elif device.type == 'tpu':
+            self.kv_cache = (
+                torch.empty(
+                    (num_blocks, BLOCK_SIZE, num_heads, head_size),
+                    dtype=dtype,
+                    device=device,
+                ),
+                torch.empty(
+                    (num_blocks, BLOCK_SIZE, num_heads, head_size),
+                    dtype=dtype,
+                    device=device,
+                ),
+            )
         else:
             self.kv_cache = (
                 torch.zeros(

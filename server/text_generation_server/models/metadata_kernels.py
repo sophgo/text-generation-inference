@@ -5,7 +5,7 @@ import triton.language as tl
 
 from loguru import logger
 from typing import List, Optional
-from torch.utils._triton import has_triton as has_triton_torch
+
 
 from text_generation_server.utils.import_utils import (
     SYSTEM,
@@ -16,6 +16,11 @@ _HAS_TRITON: Optional[bool] = None
 
 
 def has_triton():
+    try:
+        from torch.utils._triton import has_triton as has_triton_torch
+    except ImportError:
+        return False
+    
     global _HAS_TRITON
     if _HAS_TRITON is None:
         # FIXME: it seems that has_triton_torch is bugged on RocM
@@ -24,7 +29,8 @@ def has_triton():
         if _HAS_TRITON:
             log_master(logger.info, "Using optimized Triton indexing kernels.")
 
-    return _HAS_TRITON
+    # return _HAS_TRITON
+    return False
 
 
 def block_tables_to_padded(

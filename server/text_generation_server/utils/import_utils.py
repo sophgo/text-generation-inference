@@ -74,7 +74,7 @@ elif hasattr(torch, "xpu") and torch.xpu.is_available():
     empty_cache = torch.xpu.empty_cache
     synchronize = torch.xpu.synchronize
     get_free_memory = get_xpu_free_memory
-elif torch.tpu.is_available():
+elif soph_config.USE_SOPHTPU:
     SYSTEM = 'sophtpu'
     empty_cache = noop
     # synchronize = torch_tpu.tpu.synchronize()

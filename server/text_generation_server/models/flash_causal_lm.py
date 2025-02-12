@@ -41,6 +41,7 @@ from text_generation_server.utils.prefill_chunking import (
 from text_generation_server.utils.tokens import batch_top_tokens
 from text_generation_server.utils.speculate import get_speculate
 from text_generation_server.utils import (
+    initialize_torch_distributed_sophon,
     initialize_torch_distributed,
     weight_files,
     Weights,
@@ -441,6 +442,9 @@ class FlashCausalLMBatch(Batch):
                 block_tables_tensor[i, : len(request_blocks)] = torch.tensor(
                     request_blocks
                 )
+            if device.type == 'tpu':
+                block_tables_tensor *= BLOCK_SIZE
+            block_tables_tensor = block_tables_tensor.to(device)
 
         prompt_lengths_tensor = torch.tensor(
             prompt_lengths, dtype=torch.int32, device=device
@@ -474,12 +478,6 @@ class FlashCausalLMBatch(Batch):
             top_n_tokens_tensor=top_n_tokens_tensor,
             num_blocks=num_blocks,
             max_blocks=max_blocks,
-            adapter_meta=AdapterBatchMetadata(
-                adapter_indices=adapter_indices,
-                adapter_set=adapter_set,
-                adapter_segments=adapter_segments,
-                segment_indices=adapter_segment_indices,
-            ),
             speculative_ids=None,
             prompt_lengths_tensor=prompt_lengths_tensor,
             # These values will be set by `FlashCausalLMBatch.prepare_for_prefill`
@@ -993,8 +991,14 @@ class FlashCausalLMBatch(Batch):
             self.input_lengths, dtype=torch.int32, device=device
         )
         cu_seqlen_prefill = self.input_lengths_tensor.new_zeros(len(self) + 1)
-        torch.cumsum(self.input_lengths_tensor, out=cu_seqlen_prefill[1:], dim=0)
-        self.cu_seqlen_prefill = cu_seqlen_prefill.to(torch.int32)
+        #***********************************
+        # torch.cumsum(self.input_lengths_tensor, out=cu_seqlen_prefill[1:], dim=0)
+        #***********************************
+        cu_seqlen_prefill = cu_seqlen_prefill.to('cpu')
+        torch.cumsum(self.input_lengths_tensor.to('cpu'), out=cu_seqlen_prefill[1:], dim=0)
+        cu_seqlen_prefill = cu_seqlen_prefill.to('cpu')
+        #***********************************
+        self.cu_seqlen_prefill = cu_seqlen_prefill.to(device)
         self.cache_lengths_tensor = torch.tensor(
             self.cache_lengths, dtype=torch.int32, device=device
         )
@@ -1207,7 +1211,11 @@ class FlashCausalLMBatch(Batch):
             )
             adapter_segments, adapter_segment_indices = find_segments(adapter_indices)
         else:
-            adapter_indices = torch.zeros_like(self.input_ids)
+            #*****************************
+            # adapter_indices = torch.zeros_like(self.input_ids)
+            #*****************************
+            adapter_indices = torch.zeros(self.input_ids.shape[0])
+            #*****************************
             adapter_segments = [0, len(adapter_indices)]
             adapter_segment_indices = [len(adapter_indices) - 1]
 
@@ -1925,6 +1933,7 @@ class FlashCausalLM(Model):
                     max_q=batch.max_input_length,
                     max_k=batch.max_current_length,
                 )
+  
                 logits, speculative_logits = self.model.forward(
                     input_ids=input_ids,
                     position_ids=position_ids,
@@ -1941,7 +1950,6 @@ class FlashCausalLM(Model):
                 if batch.prefill_cache_indices is not None:
                     batch.prefill_cache_indices = None
                 return logits, speculative_logits
-
         # Copy inputs to the static inputs of the cuda graph
         # Static inputs are potentially padded
         cuda_graph["input_ids"][: input_ids.shape[0]] = input_ids
@@ -2028,10 +2036,9 @@ class FlashCausalLM(Model):
             self.layer_to_adapter_weights,
             prefill,
             batch.prefill_head_indices,
-        )
+        ) 
 
         out, speculative_logits = self.forward(batch, adapter_data)
-
         if prefill:
             next_token_logits = (
                 out[batch.prefill_next_token_indices] if prefill_logprobs else out
@@ -2097,54 +2104,7 @@ class FlashCausalLM(Model):
 
             batch.prefilling = not finished_prefilling
             batch.prefilling_mask = next_prefilling_mask
-
-        finished_prefilling = True
-        next_chunk_lengths = []
-        current_prefilling_mask = batch.prefilling_mask
-        if prefill:
-            if get_support_chunking():
-                next_prefilling_mask = []
-                # Budget in tokens for the next batch
-                # We remove (len(batch) - 1) to always have enough space for at least a single decode
-                # for the remaining requests -1 because the first request does not need to be removed from the budget
-                # (ex: you have one request in the batch, you want it to take the full budget not budget -1)
-                batch_budget = get_max_prefill_tokens() - (len(batch) - 1)
-                # We reverse to prioritize older requests
-                # zip() is not reversible so reverse the underlying lists instead
-                for cache_length, input_length, prompt_length in zip(
-                    reversed(batch.cache_lengths),
-                    reversed(batch.input_lengths),
-                    reversed(batch.prompt_lengths),
-                ):
-                    remaining_prefill_tokens = max(
-                        prompt_length - cache_length - input_length, 0
-                    )
-                    if remaining_prefill_tokens > 0:
-                        next_chunk_length = max(
-                            min(remaining_prefill_tokens, batch_budget), 1
-                        )
-                        batch_budget -= next_chunk_length
-                        finished_prefilling = False
-                        next_prefilling_mask.append(True)
-                    else:
-                        # FIXME: use true number of accepted tokens instead of 1
-                        # Since speculation will be turned off, this is always true
-                        next_chunk_length = 1
-                        next_prefilling_mask.append(False)
-                    next_chunk_lengths.append(next_chunk_length)
-
-                # Reverse back the obtained values²
-                next_chunk_lengths.reverse()
-                next_prefilling_mask.reverse()
-            else:
-                # The model does not support chunking
-                # We know we only do a single prefill
-                finished_prefilling = True
-                next_prefilling_mask = [False] * len(batch)
-
-            batch.prefilling = not finished_prefilling
-            batch.prefilling_mask = next_prefilling_mask
-
+      
         speculate = get_speculate()
         (
             next_input_ids,
@@ -2159,7 +2119,6 @@ class FlashCausalLM(Model):
             batch.speculative_ids,
             speculative_logits,
         )
-
         batch_top_token_ids, batch_top_token_logprobs = batch_top_tokens(
             batch.top_n_tokens, batch.top_n_tokens_tensor, logprobs, accepted_ids
         )
@@ -2170,10 +2129,16 @@ class FlashCausalLM(Model):
             indices = batch.cu_seqlen_prefill[1:] - 1
             batch.position_ids = batch.position_ids[indices]
             batch.slot_indices = batch.slot_indices[indices]
+             #**************************************
+            # batch.adapter_meta.adapter_indices = batch.adapter_meta.adapter_indices[
+            #     indices
+            # ]
+            #****************************************
+            batch.adapter_meta.adapter_indices = batch.adapter_meta.adapter_indices.to(indices.device)
             batch.adapter_meta.adapter_indices = batch.adapter_meta.adapter_indices[
                 indices
             ]
-
+            #***************************************
         # Zipped iterator
         iterator = zip(
             batch.requests,
@@ -2189,52 +2154,56 @@ class FlashCausalLM(Model):
         # We do two for loops as the first one can run completely asynchronously from the GPU while for the second
         # one, we need to first do a GPU <-> CPU sync
         # It is faster if we delay this sync for the maximum amount of time
-
         # For each member of the batch
         # Cumulative length
         cu_accepted_ids = accepted_ids.new_zeros(accepted_ids.shape[0] + 1)
-        torch.cumsum(accepted_ids, dim=0, out=cu_accepted_ids[1:])
-        cumulative_length = 0
-        for i, (
-            request,
-            prompt_length,
-            cache_length,
-            input_length,
-            all_input_ids,
-            n_accepted_ids,
-            request_was_prefilling,
-            request_is_prefilling,
-        ) in enumerate(iterator):
-            # Used to gather prefill logprobs
-            # Copy batch.all_input_ids_tensor to prefill_token_indices
-            if request.prefill_logprobs and request_was_prefilling:
-                # Indexing metadata
-                out_start_index = batch.prefill_cu_outlens[i]
-                out_end_index = batch.prefill_cu_outlens[i + 1]
+        #********************************************
+        # torch.cumsum(accepted_ids, dim=0, out=cu_accepted_ids[1:])
+        #********************************************
+        cu_accepted_ids = cu_accepted_ids.to('cpu')
+        torch.cumsum(accepted_ids.to('cpu'), dim=0, out=cu_accepted_ids[1:])
+        cu_accepted_ids = cu_accepted_ids.to(accepted_ids.device)
+        #********************************************
+        if current_prefilling_mask[0]:
+            cumulative_length = 0
+            for i, (
+                request,
+                prompt_length,
+                cache_length,
+                input_length,
+                all_input_ids,
+                n_accepted_ids,
+                request_was_prefilling,
+                request_is_prefilling,
+            ) in enumerate(iterator):
+                # Used to gather prefill logprobs
+                # Copy batch.all_input_ids_tensor to prefill_token_indices
+                if request.prefill_logprobs and request_was_prefilling:
+                    # Indexing metadata
+                    out_start_index = batch.prefill_cu_outlens[i]
+                    out_end_index = batch.prefill_cu_outlens[i + 1]
 
-                # Logprobs generated by the model are for the next token
-                # So we need to translate the id tensor by 1
-                ids = batch.all_input_ids_tensor[
-                    i, cache_length + 1 : cache_length + input_length + 1
-                ]
-                if len(batch) > 1:
-                    prefill_tokens_indices[out_start_index:out_end_index] = ids
-                else:
-                    # Set prefill_tokens_indices to the correct slice
-                    prefill_tokens_indices = ids
-
-            # If the device does not support triton, we copy one by one
-            if not request_is_prefilling and not has_triton():
-                # Only save tokens if we are done prefilling for this request
-                batch.all_input_ids_tensor[
-                    i,
-                    batch.cache_lengths_tensor[i]
-                    + batch.input_lengths[i] : batch.cache_lengths_tensor[i]
-                    + batch.input_lengths[i]
-                    + accepted_ids[i],
-                ] = next_input_ids[cu_accepted_ids[i] : cu_accepted_ids[i + 1]]
-            cumulative_length += input_length
-
+                    # Logprobs generated by the model are for the next token
+                    # So we need to translate the id tensor by 1
+                    ids = batch.all_input_ids_tensor[
+                        i, cache_length + 1 : cache_length + input_length + 1
+                    ]
+                    if len(batch) > 1:
+                        prefill_tokens_indices[out_start_index:out_end_index] = ids
+                    else:
+                        # Set prefill_tokens_indices to the correct slice
+                        prefill_tokens_indices = ids
+                # If the device does not support triton, we copy one by one
+                if not request_is_prefilling and not has_triton():
+                    # Only save tokens if we are done prefilling for this request
+                    batch.all_input_ids_tensor[
+                        i,
+                        batch.cache_lengths_tensor[i]
+                        + batch.input_lengths[i] : batch.cache_lengths_tensor[i]
+                        + batch.input_lengths[i]
+                        + accepted_ids[i],
+                    ] = next_input_ids[cu_accepted_ids[i] : cu_accepted_ids[i + 1]]
+                cumulative_length += input_length
         else:
             torch.ops.my_ops.tgi_input_ids_update_decode_phase(
                         batch.all_input_ids_tensor,
@@ -2264,9 +2233,13 @@ class FlashCausalLM(Model):
             else:
                 batch.position_ids += accepted_ids
             batch.cache_lengths_tensor += batch.input_lengths_tensor + accepted_ids - 1
-            batch.input_lengths_tensor = torch.ones_like(batch.input_lengths_tensor)
+            #********************delete this
+            # batch.input_lengths_tensor = torch.ones_like(batch.input_lengths_tensor)
+            #********************input.dtype != TPUDNN_DTYPE_INT64
+            batch.slot_indices = batch.slot_indices.to(accepted_ids.dtype)
+            #********************
             batch.slot_indices += accepted_ids
-
+        
         if prefill and prefill_logprobs:
             # Get prefill logprobs
             prefill_logprobs_tensor = torch.log_softmax(out, -1)
@@ -2291,7 +2264,7 @@ class FlashCausalLM(Model):
         # GPU <-> CPU sync
         # next_token_logprobs = next_token_logprobs.tolist()
         #t1 = time.time_ns()
-        accepted_ids = accepted_ids.cpu()
+        # accepted_ids = accepted_ids.cpu()
         #t2 = time.time_ns()
         #print(f"t2 - t1 = {(t2 - t1)/1e6} ms")
         batch.input_lengths_tensor += accepted_ids
@@ -2483,11 +2456,11 @@ class FlashCausalLM(Model):
                     else:
                         current_stopped = False
                 stopped = stopped and current_stopped
-
                 _next_token_ids = next_token_ids[index : index + n_accepted_ids - left]
-                _next_token_logprobs = next_token_logprobs[
-                    index : index + n_accepted_ids - left
-                ]
+                # _next_token_logprobs = next_token_logprobs[
+                #     index : index + n_accepted_ids - left
+                # ]
+                _next_token_logprobs = [0]*(n_accepted_ids - left)
 
                 # Shard generations
                 # All generations will be appended in the rust sharded client
@@ -2560,7 +2533,6 @@ class FlashCausalLM(Model):
                             i, next_token_id
                         )
                     )
-
             # Update values
             index += n_accepted_ids
             batch.cache_lengths[i] = new_cache_length

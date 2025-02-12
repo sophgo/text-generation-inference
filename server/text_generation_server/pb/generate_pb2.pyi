@@ -94,11 +94,19 @@ class InfoResponse(google.protobuf.message.Message):
     DEVICE_TYPE_FIELD_NUMBER: builtins.int
     WINDOW_SIZE_FIELD_NUMBER: builtins.int
     SPECULATE_FIELD_NUMBER: builtins.int
+    SUPPORT_CHUNKING_FIELD_NUMBER: builtins.int
+    USE_PREFIX_CACHING_FIELD_NUMBER: builtins.int
+    ATTENTION_IMPL_FIELD_NUMBER: builtins.int
+    BLOCK_SIZE_FIELD_NUMBER: builtins.int
     requires_padding: builtins.bool
     dtype: builtins.str
     device_type: builtins.str
     window_size: builtins.int
     speculate: builtins.int
+    support_chunking: builtins.bool
+    use_prefix_caching: builtins.bool
+    attention_impl: builtins.str
+    block_size: builtins.int
     def __init__(
         self,
         *,
@@ -107,9 +115,13 @@ class InfoResponse(google.protobuf.message.Message):
         device_type: builtins.str = ...,
         window_size: builtins.int | None = ...,
         speculate: builtins.int = ...,
+        support_chunking: builtins.bool = ...,
+        use_prefix_caching: builtins.bool = ...,
+        attention_impl: builtins.str = ...,
+        block_size: builtins.int = ...,
     ) -> None: ...
     def HasField(self, field_name: typing.Literal["_window_size", b"_window_size", "window_size", b"window_size"]) -> builtins.bool: ...
-    def ClearField(self, field_name: typing.Literal["_window_size", b"_window_size", "device_type", b"device_type", "dtype", b"dtype", "requires_padding", b"requires_padding", "speculate", b"speculate", "window_size", b"window_size"]) -> None: ...
+    def ClearField(self, field_name: typing.Literal["_window_size", b"_window_size", "attention_impl", b"attention_impl", "block_size", b"block_size", "device_type", b"device_type", "dtype", b"dtype", "requires_padding", b"requires_padding", "speculate", b"speculate", "support_chunking", b"support_chunking", "use_prefix_caching", b"use_prefix_caching", "window_size", b"window_size"]) -> None: ...
     def WhichOneof(self, oneof_group: typing.Literal["_window_size", b"_window_size"]) -> typing.Literal["window_size"] | None: ...
 
 global___InfoResponse = InfoResponse
@@ -333,6 +345,9 @@ class Request(google.protobuf.message.Message):
     BLOCKS_FIELD_NUMBER: builtins.int
     SLOTS_FIELD_NUMBER: builtins.int
     ADAPTER_ID_FIELD_NUMBER: builtins.int
+    CACHE_LEN_FIELD_NUMBER: builtins.int
+    ADD_SPECIAL_TOKENS_FIELD_NUMBER: builtins.int
+    CHUNK_LEN_FIELD_NUMBER: builtins.int
     id: builtins.int
     """/ Request ID"""
     inputs: builtins.str
@@ -345,6 +360,16 @@ class Request(google.protobuf.message.Message):
     """/ Return most likely n tokens"""
     adapter_id: builtins.str
     """/ LORA adapter index"""
+    cache_len: builtins.int
+    """/ Tokens that can be retrieved from the KV cache.
+    / This value is set for the first prefill and never reset
+    """
+    add_special_tokens: builtins.bool
+    """/ Context truncation"""
+    chunk_len: builtins.int
+    """/ Chunk of tokens that must be computed for the first prefill
+    / This value is set for the first prefill and never reset
+    """
     @property
     def input_chunks(self) -> global___Input:
         """/ The generation context as chunks"""
@@ -379,10 +404,16 @@ class Request(google.protobuf.message.Message):
         blocks: collections.abc.Iterable[builtins.int] | None = ...,
         slots: collections.abc.Iterable[builtins.int] | None = ...,
         adapter_id: builtins.str | None = ...,
+        cache_len: builtins.int = ...,
+        add_special_tokens: builtins.bool = ...,
+        chunk_len: builtins.int | None = ...,
     ) -> None: ...
-    def HasField(self, field_name: typing.Literal["_adapter_id", b"_adapter_id", "adapter_id", b"adapter_id", "input_chunks", b"input_chunks", "parameters", b"parameters", "stopping_parameters", b"stopping_parameters"]) -> builtins.bool: ...
-    def ClearField(self, field_name: typing.Literal["_adapter_id", b"_adapter_id", "adapter_id", b"adapter_id", "blocks", b"blocks", "id", b"id", "input_chunks", b"input_chunks", "inputs", b"inputs", "parameters", b"parameters", "prefill_logprobs", b"prefill_logprobs", "slots", b"slots", "stopping_parameters", b"stopping_parameters", "top_n_tokens", b"top_n_tokens", "truncate", b"truncate"]) -> None: ...
+    def HasField(self, field_name: typing.Literal["_adapter_id", b"_adapter_id", "_chunk_len", b"_chunk_len", "adapter_id", b"adapter_id", "chunk_len", b"chunk_len", "input_chunks", b"input_chunks", "parameters", b"parameters", "stopping_parameters", b"stopping_parameters"]) -> builtins.bool: ...
+    def ClearField(self, field_name: typing.Literal["_adapter_id", b"_adapter_id", "_chunk_len", b"_chunk_len", "adapter_id", b"adapter_id", "add_special_tokens", b"add_special_tokens", "blocks", b"blocks", "cache_len", b"cache_len", "chunk_len", b"chunk_len", "id", b"id", "input_chunks", b"input_chunks", "inputs", b"inputs", "parameters", b"parameters", "prefill_logprobs", b"prefill_logprobs", "slots", b"slots", "stopping_parameters", b"stopping_parameters", "top_n_tokens", b"top_n_tokens", "truncate", b"truncate"]) -> None: ...
+    @typing.overload
     def WhichOneof(self, oneof_group: typing.Literal["_adapter_id", b"_adapter_id"]) -> typing.Literal["adapter_id"] | None: ...
+    @typing.overload
+    def WhichOneof(self, oneof_group: typing.Literal["_chunk_len", b"_chunk_len"]) -> typing.Literal["chunk_len"] | None: ...
 
 global___Request = Request
 
@@ -428,12 +459,15 @@ class CachedBatch(google.protobuf.message.Message):
     REQUEST_IDS_FIELD_NUMBER: builtins.int
     SIZE_FIELD_NUMBER: builtins.int
     MAX_TOKENS_FIELD_NUMBER: builtins.int
+    CURRENT_TOKENS_FIELD_NUMBER: builtins.int
     id: builtins.int
     """/ Batch ID"""
     size: builtins.int
     """/ Batch size (==len(requests))"""
     max_tokens: builtins.int
     """/ Maximum number of tokens this batch will grow to"""
+    current_tokens: builtins.int
+    """/ Number of tokens in the next forward"""
     @property
     def request_ids(self) -> google.protobuf.internal.containers.RepeatedScalarFieldContainer[builtins.int]:
         """/ Individual requests ids"""
@@ -445,8 +479,9 @@ class CachedBatch(google.protobuf.message.Message):
         request_ids: collections.abc.Iterable[builtins.int] | None = ...,
         size: builtins.int = ...,
         max_tokens: builtins.int = ...,
+        current_tokens: builtins.int = ...,
     ) -> None: ...
-    def ClearField(self, field_name: typing.Literal["id", b"id", "max_tokens", b"max_tokens", "request_ids", b"request_ids", "size", b"size"]) -> None: ...
+    def ClearField(self, field_name: typing.Literal["current_tokens", b"current_tokens", "id", b"id", "max_tokens", b"max_tokens", "request_ids", b"request_ids", "size", b"size"]) -> None: ...
 
 global___CachedBatch = CachedBatch
 
@@ -602,17 +637,23 @@ class PrefillRequest(google.protobuf.message.Message):
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
     BATCH_FIELD_NUMBER: builtins.int
+    CACHED_BATCH_FIELD_NUMBER: builtins.int
     @property
     def batch(self) -> global___Batch:
         """/ Batch"""
+
+    @property
+    def cached_batch(self) -> global___CachedBatch:
+        """/ Optional cached batch"""
 
     def __init__(
         self,
         *,
         batch: global___Batch | None = ...,
+        cached_batch: global___CachedBatch | None = ...,
     ) -> None: ...
-    def HasField(self, field_name: typing.Literal["batch", b"batch"]) -> builtins.bool: ...
-    def ClearField(self, field_name: typing.Literal["batch", b"batch"]) -> None: ...
+    def HasField(self, field_name: typing.Literal["batch", b"batch", "cached_batch", b"cached_batch"]) -> builtins.bool: ...
+    def ClearField(self, field_name: typing.Literal["batch", b"batch", "cached_batch", b"cached_batch"]) -> None: ...
 
 global___PrefillRequest = PrefillRequest
 
@@ -625,12 +666,15 @@ class PrefillResponse(google.protobuf.message.Message):
     FORWARD_NS_FIELD_NUMBER: builtins.int
     DECODE_NS_FIELD_NUMBER: builtins.int
     TOTAL_NS_FIELD_NUMBER: builtins.int
+    CONCAT_NS_FIELD_NUMBER: builtins.int
     forward_ns: builtins.int
     """/ Forward elapsed time in nanoseconds"""
     decode_ns: builtins.int
     """/ Decode elapsed time in nanoseconds"""
     total_ns: builtins.int
     """/ Total elapsed time in nanoseconds"""
+    concat_ns: builtins.int
+    """/ Concatenate elapsed time in nanoseconds"""
     @property
     def generations(self) -> google.protobuf.internal.containers.RepeatedCompositeFieldContainer[global___Generation]:
         """/ Generation"""
@@ -647,10 +691,14 @@ class PrefillResponse(google.protobuf.message.Message):
         forward_ns: builtins.int = ...,
         decode_ns: builtins.int = ...,
         total_ns: builtins.int = ...,
+        concat_ns: builtins.int | None = ...,
     ) -> None: ...
-    def HasField(self, field_name: typing.Literal["_batch", b"_batch", "batch", b"batch"]) -> builtins.bool: ...
-    def ClearField(self, field_name: typing.Literal["_batch", b"_batch", "batch", b"batch", "decode_ns", b"decode_ns", "forward_ns", b"forward_ns", "generations", b"generations", "total_ns", b"total_ns"]) -> None: ...
+    def HasField(self, field_name: typing.Literal["_batch", b"_batch", "_concat_ns", b"_concat_ns", "batch", b"batch", "concat_ns", b"concat_ns"]) -> builtins.bool: ...
+    def ClearField(self, field_name: typing.Literal["_batch", b"_batch", "_concat_ns", b"_concat_ns", "batch", b"batch", "concat_ns", b"concat_ns", "decode_ns", b"decode_ns", "forward_ns", b"forward_ns", "generations", b"generations", "total_ns", b"total_ns"]) -> None: ...
+    @typing.overload
     def WhichOneof(self, oneof_group: typing.Literal["_batch", b"_batch"]) -> typing.Literal["batch"] | None: ...
+    @typing.overload
+    def WhichOneof(self, oneof_group: typing.Literal["_concat_ns", b"_concat_ns"]) -> typing.Literal["concat_ns"] | None: ...
 
 global___PrefillResponse = PrefillResponse
 
@@ -722,10 +770,10 @@ class WarmupRequest(google.protobuf.message.Message):
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
     BATCH_FIELD_NUMBER: builtins.int
-    MAX_INPUT_LENGTH_FIELD_NUMBER: builtins.int
+    MAX_INPUT_TOKENS_FIELD_NUMBER: builtins.int
     MAX_PREFILL_TOKENS_FIELD_NUMBER: builtins.int
     MAX_TOTAL_TOKENS_FIELD_NUMBER: builtins.int
-    max_input_length: builtins.int
+    max_input_tokens: builtins.int
     max_prefill_tokens: builtins.int
     max_total_tokens: builtins.int
     @property
@@ -736,12 +784,16 @@ class WarmupRequest(google.protobuf.message.Message):
         self,
         *,
         batch: global___Batch | None = ...,
-        max_input_length: builtins.int = ...,
+        max_input_tokens: builtins.int | None = ...,
         max_prefill_tokens: builtins.int = ...,
-        max_total_tokens: builtins.int = ...,
+        max_total_tokens: builtins.int | None = ...,
     ) -> None: ...
-    def HasField(self, field_name: typing.Literal["batch", b"batch"]) -> builtins.bool: ...
-    def ClearField(self, field_name: typing.Literal["batch", b"batch", "max_input_length", b"max_input_length", "max_prefill_tokens", b"max_prefill_tokens", "max_total_tokens", b"max_total_tokens"]) -> None: ...
+    def HasField(self, field_name: typing.Literal["_max_input_tokens", b"_max_input_tokens", "_max_total_tokens", b"_max_total_tokens", "batch", b"batch", "max_input_tokens", b"max_input_tokens", "max_total_tokens", b"max_total_tokens"]) -> builtins.bool: ...
+    def ClearField(self, field_name: typing.Literal["_max_input_tokens", b"_max_input_tokens", "_max_total_tokens", b"_max_total_tokens", "batch", b"batch", "max_input_tokens", b"max_input_tokens", "max_prefill_tokens", b"max_prefill_tokens", "max_total_tokens", b"max_total_tokens"]) -> None: ...
+    @typing.overload
+    def WhichOneof(self, oneof_group: typing.Literal["_max_input_tokens", b"_max_input_tokens"]) -> typing.Literal["max_input_tokens"] | None: ...
+    @typing.overload
+    def WhichOneof(self, oneof_group: typing.Literal["_max_total_tokens", b"_max_total_tokens"]) -> typing.Literal["max_total_tokens"] | None: ...
 
 global___WarmupRequest = WarmupRequest
 
@@ -750,15 +802,27 @@ class WarmupResponse(google.protobuf.message.Message):
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
     MAX_SUPPORTED_TOTAL_TOKENS_FIELD_NUMBER: builtins.int
+    MAX_INPUT_TOKENS_FIELD_NUMBER: builtins.int
+    MAX_TOTAL_TOKENS_FIELD_NUMBER: builtins.int
     max_supported_total_tokens: builtins.int
     """/ Maximum number of tokens supported by the model"""
+    max_input_tokens: builtins.int
+    """/ Maximum input tokens by clients should be equal to request value if it's set
+    / Otherwise warmup automatically allocates a value here
+    """
+    max_total_tokens: builtins.int
+    """/ Maximum total tokens by clients should be equal to request value if it's set
+    / Otherwise warmup automatically allocates a value here
+    """
     def __init__(
         self,
         *,
         max_supported_total_tokens: builtins.int | None = ...,
+        max_input_tokens: builtins.int = ...,
+        max_total_tokens: builtins.int = ...,
     ) -> None: ...
     def HasField(self, field_name: typing.Literal["_max_supported_total_tokens", b"_max_supported_total_tokens", "max_supported_total_tokens", b"max_supported_total_tokens"]) -> builtins.bool: ...
-    def ClearField(self, field_name: typing.Literal["_max_supported_total_tokens", b"_max_supported_total_tokens", "max_supported_total_tokens", b"max_supported_total_tokens"]) -> None: ...
+    def ClearField(self, field_name: typing.Literal["_max_supported_total_tokens", b"_max_supported_total_tokens", "max_input_tokens", b"max_input_tokens", "max_supported_total_tokens", b"max_supported_total_tokens", "max_total_tokens", b"max_total_tokens"]) -> None: ...
     def WhichOneof(self, oneof_group: typing.Literal["_max_supported_total_tokens", b"_max_supported_total_tokens"]) -> typing.Literal["max_supported_total_tokens"] | None: ...
 
 global___WarmupResponse = WarmupResponse

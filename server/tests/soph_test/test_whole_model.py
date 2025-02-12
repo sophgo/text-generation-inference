@@ -62,7 +62,7 @@ def default_llama_model(model, quantize, path):
         },
         "qwen": {
             "gptq": {"model_id": "Qwen2-7B-Instruct-GPTQ-Int4", "dtype": "float16"},
-            "default": {"model_id": "Qwen2-7B", "dtype": "bfloat16"},
+            "default": {"model_id": "Qwen2-7B-Instruct", "dtype": "bfloat16"},
         },
     }
 
@@ -84,6 +84,7 @@ def default_llama_model(model, quantize, path):
         quantize=None,
         speculate=None,
         dtype=dtype,
+        kv_cache_dtype=None,
         trust_remote_code=False,
         max_input_tokens=512,
     )
@@ -165,7 +166,7 @@ def test_whole_model(
 
     import torch_tpu
 
-    for it in range(2):
+    for it in range(1):
         if it > 0:
             time.sleep(2)
             torch_tpu.tpu.optimer_utils.OpTimer_reset()
@@ -183,7 +184,6 @@ def test_whole_model(
         next_batch = FlashCausalLMBatch.from_pb(
             batch_pb, model.tokenizer, model.dtype, model.device
         )
-
         generated_text = {}
         time_list = []
         for i in range(DECODE_TOKEN_LEN):
