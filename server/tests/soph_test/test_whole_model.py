@@ -154,7 +154,12 @@ def defatult_multi_batch_pb(num_request, mode="chat"):
         questions = [CHAT_WRAPPER[args.model](". " * max(0, CONTEXT_LEN - 5 - CHAT_WRAPPER_TOKEN_NUM[args.model]) + question) for question in questions]
     elif mode == "generation":
         questions = [". " * max(0, CONTEXT_LEN - 5) + question for question in questions]
-    logger.info(f"Questions: {questions}")
+    PRINT_LEN = 1024
+    if CONTEXT_LEN > PRINT_LEN:
+        questions_p = [question[:PRINT_LEN] + " ..." for question in questions]
+        logger.info(f"Questions: {questions_p}")
+    else:
+        logger.info(f"Questions: {questions}")
 
     requests = []
     for i in range(num_request):
