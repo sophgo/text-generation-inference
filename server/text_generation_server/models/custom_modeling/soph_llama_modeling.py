@@ -317,7 +317,7 @@ class FlashLlamaAttention(torch.nn.Module):
         if self.quantized:
             qkv = self.query_key_value(hidden_states, adapter_data, output=attn_output[0])
         else:
-            qkv = self.query_key_value(hidden_states, adapter_data)
+            qkv = self.query_key_value(hidden_states, adapter_data, output=attn_output[0])
         query, key, value = qkv.split(
             [
                 self.head_size * self.num_heads,
@@ -349,7 +349,7 @@ class FlashLlamaAttention(torch.nn.Module):
         if self.quantized:
             out = self.o_proj(attn_output[1].view(-1, self.num_heads * self.head_size), output=attn_output[2])
         else:
-            out = self.o_proj(attn_output[1].view(-1, self.num_heads * self.head_size))
+            out = self.o_proj(attn_output[1].view(-1, self.num_heads * self.head_size), output=attn_output[2])
         return out
 
 class SophLlamaMLP(nn.Module):

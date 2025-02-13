@@ -173,7 +173,7 @@ class Qwen2Attention(torch.nn.Module):
         if self.quantized:
             qkv = self.query_key_value(hidden_states, output=attention_output[0])
         else:
-            qkv = self.query_key_value(hidden_states)
+            qkv = self.query_key_value(hidden_states, output=attention_output[0])
         query, key, value = qkv.split(
             [
                 self.head_size * self.num_heads,
@@ -205,7 +205,7 @@ class Qwen2Attention(torch.nn.Module):
         if self.quantized:
             out = self.o_proj(attention_output[1].view(-1, self.num_heads * self.head_size), output=attention_output[2])
         else: #normal
-            out = self.o_proj(attention_output[1].view(-1, self.num_heads * self.head_size))
+            out = self.o_proj(attention_output[1].view(-1, self.num_heads * self.head_size), output=attention_output[2])
         return out
 
 
