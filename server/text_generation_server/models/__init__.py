@@ -204,6 +204,10 @@ if SYSTEM == 'sophtpu':
         FlashDeepseekV2ForCausalLM,
         DeepseekV2Config,
     )
+    from text_generation_server.models.custom_modeling.soph_deepseek_v3_modeling import (
+        FlashDeepseekV3ForCausalLM,
+        DeepseekV3Config,
+    )
     #from text_generation_server.models.custom_modeling.llava_next import LlavaNextForConditionalGeneration
 
 if FLASH_ATTENTION:
@@ -668,7 +672,7 @@ def get_model(
             f"The backend {SYSTEM} does not support sliding window attention that is used by the model type {model_type}. To use this model nonetheless with the {SYSTEM} backend, please launch TGI with the argument `--max-input-tokens` smaller than sliding_window={sliding_window} (got here max_input_tokens={max_input_tokens})."
         )
     
-    if SYSTEM == 'sophtpu' and quantize:
+    if SYSTEM == 'sophtpu' and quantize and model_type != DEEPSEEK_V3:
         reorder_id = weight_reorder(model_id, quantize, dtype)
         if reorder_id:
             model_id = reorder_id
@@ -708,7 +712,7 @@ def get_model(
                 trust_remote_code=trust_remote_code,
             )
     elif model_type == DEEPSEEK_V3:
-        if FLASH_ATTENTION:
+        if FLASH_ATTENTION or SYSTEM == 'sophtpu':
             head_size = max(
                 config_dict.get("qk_nope_dim", 128)
                 + config_dict.get("qk_rope_dim", 64),

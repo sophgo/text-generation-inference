@@ -22,8 +22,8 @@ parser.add_argument(
     "--model",
     type=str,
     required=True,
-    choices=["llama", "qwen", "llama3", "deepseek_v2"],
-    help="Model name to test (e.g., llama, qwen, llama3, deepseek_v2)",
+    choices=["llama", "qwen", "llama3", "deepseek_v2", "deepseek_v3"],
+    help="Model name to test (e.g., llama, qwen, llama3, deepseek_v2, deepseek_v3)",
 )
 parser.add_argument(
     "--quantize",
@@ -65,8 +65,12 @@ def default_llama_model(model, quantize, path):
             "default": {"model_id": "Qwen2-7B", "dtype": "bfloat16"},
         },
         "deepseek_v2": {
-            "gptq": {"model_id": "DeepSeek-V2-Lite-gptq-4bit", "dtype": "bfloat16"},
+            "gptq": {"model_id": "DeepSeek-V2-Lite-chat", "dtype": "bfloat16"},
             "default": {"model_id": "DeepSeek-V2-Lite-Chat", "dtype": "bfloat16"},
+        },
+        "deepseek_v3": {
+            "gptq": {"model_id": "DeepSeek-V3", "dtype": "bfloat16"},
+            "default": {"model_id": "DeepSeek-V3", "dtype": "bfloat16"},
         },
     }
 
@@ -121,12 +125,12 @@ def llama_chat_wrapper(question):
     return res
 
 def deepseek_chat_wrapper(question):
-    res = f"<s>[INST] <<SYS>>\nYou are a helpful assistant.\n<</SYS>>\n\n{question}[/INST]"
+    res = f"<|begin▁of▁sentence|>User:\n{question}.\n\nAssistant:"
     return res
 
 CHAT_WRAPPER = {"llama": llama_chat_wrapper, "qwen": qwen_chat_wrapper, "llama3": llama_chat_wrapper,
-                "deepseek_v2": deepseek_chat_wrapper}
-CHAT_WRAPPER_TOKEN_NUM = {"llama": 27, "qwen": 19, "llama3":27, "deepseek_v2":27}
+                "deepseek_v2": deepseek_chat_wrapper, "deepseek_v3": deepseek_chat_wrapper}
+CHAT_WRAPPER_TOKEN_NUM = {"llama": 27, "qwen": 19, "llama3":27, "deepseek_v2":9, "deepseek_v3":9}
 
 
 def defatult_multi_batch_pb(num_request, mode="chat"):

@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 import os
 from typing import Optional, Tuple, Type, Union, List
-
+from torch.nn import functional as F
 import torch
 from loguru import logger
 
@@ -71,7 +71,9 @@ def get_fp8_linear(force_w8a16: bool = False) -> Type[torch.nn.Module]:
                 )
 
             return GPTQMarlinFP8Linear
-
+    if SYSTEM == "sophtpu":
+        # convert to bf16
+        return SophFp8Linear
     # On other systems let Torch decide if the hardware supports FP8.
     return Fp8Linear
 
@@ -199,7 +201,10 @@ class HybridFP8UnquantLoader(WeightsLoader):
 
     def get_weights(self, weights: "Weights", prefix: str):
         w = weights.get_tensor(f"{prefix}.weight")
-
+        # # fp8_cast_bf16 if is attn 
+        # if SYSTEM == 'sophtpu' and 'self_attn' in prefix:
+        #     w = w.to(torch.bfloat16)
+        #     self.to_fp8 = False
         if w.dtype == torch.float8_e4m3fn:
             if self.weight_block_size is not None:
                 scale = weights.get_tensor(f"{prefix}.weight_scale_inv")
@@ -424,7 +429,92 @@ class Fp8Weight(Weight):
             weight_block_size=self.weight_block_size,
         )
 
+def weight_dequant(x: torch.Tensor, s: torch.Tensor, block_size: int = 128) -> torch.Tensor:
+    """
+    Dequantizes the given weight tensor using the provided scale tensor.
 
+    Args:
+        x (torch.Tensor): The quantized weight tensor of shape (M, N).
+        s (torch.Tensor): The scale tensor of shape (M, N).
+        block_size (int, optional): The block size for tiling. Defaults to 128.
+
+    Returns:
+        torch.Tensor: The dequantized weight tensor of the same shape as `x`.
+
+    Raises:
+        AssertionError: If `x` or `s` are not contiguous or if their dimensions are not 2.
+    """
+    assert x.is_contiguous() and s.is_contiguous(), 'Input tensors must be contiguous'
+    assert x.dim() == 2 and s.dim() == 2, 'Input tensors must have 2 dimensions'
+
+    M, N = x.size()
+    y = torch.empty_like(x, dtype=torch.bfloat16)  # 输出张量
+
+    # 模拟 Triton 的分块计算逻辑
+    for pid_m in range((M + block_size - 1) // block_size):
+        for pid_n in range((N + block_size - 1) // block_size):
+            # 计算当前块的起始和结束索引
+            offs_m_start = pid_m * block_size
+            offs_m_end = min(offs_m_start + block_size, M)
+            offs_n_start = pid_n * block_size
+            offs_n_end = min(offs_n_start + block_size, N)
+
+            # 提取当前块的量化权重和缩放因子
+            x_block = x[offs_m_start:offs_m_end, offs_n_start:offs_n_end]
+            s_block = s[pid_m, pid_n]  # 假设 s 的每个块对应一个缩放因子
+
+            # 反量化逻辑：将量化权重乘以缩放因子
+            y_block = x_block.to(torch.bfloat16) * s_block
+            # print(s_block.dtype)
+
+            # 将结果写回输出张量
+            y[offs_m_start:offs_m_end, offs_n_start:offs_n_end] = y_block
+
+    return y
+
+class SophFp8Linear(torch.nn.Module):
+    _device_identity_cache = {}
+
+    def __init__(
+        self,
+        qweight: torch.Tensor,
+        scale: torch.Tensor,
+        dtype: torch.dtype,
+        bias: Optional[torch.Tensor] = None,
+        input_scale: Optional[torch.Tensor] = None,
+        scale_upper_bound: Optional[float] = None,
+        weight_block_size: Optional[List[int]] = None,
+    ) -> None:
+        super().__init__()
+        self.weight = weight_dequant(qweight.to(torch.bfloat16), scale)
+    
+    @classmethod
+    def from_fp8(
+        cls,
+        weight: torch.Tensor,
+        scale: torch.Tensor,
+        dtype: torch.dtype,
+        bias: Optional[torch.Tensor] = None,
+        **kwargs,
+    ) -> "Fp8Linear":
+        input_scale = kwargs.get("input_scale", None)
+        scale_upper_bound = kwargs.get("scale_upper_bound", None)
+        weight_block_size = kwargs.get("weight_block_size", None)
+
+        return cls(
+            qweight=weight,
+            scale=scale,
+            input_scale=input_scale,
+            scale_upper_bound=scale_upper_bound,
+            bias=bias,
+            dtype=dtype,
+            weight_block_size=weight_block_size,
+        )
+    
+    def forward(self, input: torch.Tensor) -> torch.Tensor:
+        output = torch.nn.functional.linear(input, self.weight)
+        return output
+        
 class Fp8Linear(torch.nn.Module):
     _device_identity_cache = {}
 

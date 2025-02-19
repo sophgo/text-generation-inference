@@ -13,8 +13,8 @@ parser.add_argument(
     "--model",
     type=str,
     required=True,
-    choices=["llama", "qwen", "qwen7b", "llama3", "llama3-8b"],
-    help="Model name to test (e.g., llama, qwen, qwen7b, llama3, llama3-8b)",
+    choices=["llama", "qwen", "qwen7b", "llama3", "llama3-8b", "deepseek_v2", "deepseek_v3"],
+    help="Model name to test (e.g., llama, qwen, qwen7b, llama3, llama3-8b, deepseek_v2, deepseek_v3)",
 )
 parser.add_argument(
     "--quantize",
@@ -81,7 +81,7 @@ def default_llama_model(model, quantize, path):
         },
         "qwen7b": {
             "gptq": {"model_id": "Qwen2-7B-Instruct-GPTQ-Int4", "dtype": "float16"},
-            "default": {"model_id": "Qwen2-7B-Instruct", "dtype": "bfloat16"}
+            "default": {"model_id": "Qwen2-7B", "dtype": "bfloat16"}
         },
         "llama3": {
             "gptq": {"model_id": "Meta-Llama-3-70B-Instruct-GPTQ-Int4", "dtype": "float16"},
@@ -90,7 +90,15 @@ def default_llama_model(model, quantize, path):
         "llama3-8b": {
             "gptq": {"model_id": "Meta-Llama-3-8B-Instruct-GPTQ-Int4", "dtype": "float16"},
             "default": {"model_id": "Meta-Llama-3.1-8B", "dtype": "float16"}
-        }
+        },
+        "deepseek_v2": {
+            "gptq": {"model_id": "DeepSeek-V2-Lite-chat", "dtype": "bfloat16"},
+            "default": {"model_id": "DeepSeek-V2-Lite-Chat", "dtype": "bfloat16"},
+        },
+        "deepseek_v3": {
+            "gptq": {"model_id": "DeepSeek-V3", "dtype": "bfloat16"},
+            "default": {"model_id": "DeepSeek-V3", "dtype": "bfloat16"},
+        },
     }
     model_info = model_configs.get(model, {}).get(quantize, model_configs.get(model, {}).get("default"))
 
@@ -108,6 +116,7 @@ def default_llama_model(model, quantize, path):
         quantize=None,
         speculate=None,
         dtype=dtype,
+        kv_cache_dtype=None,
         trust_remote_code=False,
         max_input_tokens=512,
     )
@@ -139,8 +148,15 @@ def llama_chat_wrapper(question):
     res = f"<s>[INST] <<SYS>>\nYou are a helpful assistant.\n<</SYS>>\n\n{question}[/INST]"
     return res
 
-CHAT_WRAPPER = {"llama": llama_chat_wrapper, "qwen": qwen_chat_wrapper, "qwen7b": qwen_chat_wrapper, "llama3": llama_chat_wrapper, "llama3-8b": llama_chat_wrapper}
-CHAT_WRAPPER_TOKEN_NUM = {"llama": 27, "qwen": 19, "qwen7b":19, "llama3": 27, "llama3-8b": 27}
+def deepseek_chat_wrapper(question):
+    res = f"<|begin▁of▁sentence|>User:\n{question}.\n\nAssistant:"
+    return res
+
+CHAT_WRAPPER = {"llama": llama_chat_wrapper, "qwen": qwen_chat_wrapper, "qwen7b": qwen_chat_wrapper, 
+                "llama3": llama_chat_wrapper, "llama3-8b": llama_chat_wrapper, 
+                "deepseek_v2": deepseek_chat_wrapper, "deepseek_v3": deepseek_chat_wrapper}
+CHAT_WRAPPER_TOKEN_NUM = {"llama": 27, "qwen": 19, "qwen7b":19, "llama3": 27, "llama3-8b": 27, 
+                          "deepseek_v2":9, "deepseek_v3":9}
 
 
 def defatult_multi_batch_pb(num_request, mode="chat"):
@@ -245,3 +261,4 @@ if __name__ == "__main__":
         mode=args.mode)
 
 # DECODE_TOKEN_LEN=64 torchrun --nproc_per_node 2 --nnodes 1 server/tests/soph_test/test_whole_parallel.py
+# torchrun --nproc_per_node 2 --nnodes 1 test_whole_parallel.py --model deepseek_v2
