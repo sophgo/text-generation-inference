@@ -200,6 +200,10 @@ if SYSTEM == 'sophtpu':
     from text_generation_server.models.custom_modeling.soph_llava_next import (
         LlavaNextForConditionalGeneration,
     )
+    from text_generation_server.models.custom_modeling.soph_deepseek_v2_modeling import (
+        FlashDeepseekV2ForCausalLM,
+        DeepseekV2Config,
+    )
     #from text_generation_server.models.custom_modeling.llava_next import LlavaNextForConditionalGeneration
 
 if FLASH_ATTENTION:
@@ -670,7 +674,7 @@ def get_model(
             model_id = reorder_id
 
     if model_type == DEEPSEEK_V2:
-        if FLASH_ATTENTION:
+        if FLASH_ATTENTION or SYSTEM == 'sophtpu':
             head_size = max(
                 config_dict.get("qk_nope_dim", 128)
                 + config_dict.get("qk_rope_dim", 64),
