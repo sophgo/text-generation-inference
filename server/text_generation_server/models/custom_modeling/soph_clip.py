@@ -169,9 +169,9 @@ class SophCLIPAttention(nn.Module):
             dim=2,
         )
 
-        query_states = query_states.view(query_states.shape[0], query_states.shape[1], self.num_heads, self.head_size)
-        key_states = key_states.view(key_states.shape[0], key_states.shape[1], self.num_heads, self.head_size)
-        value_states = value_states.view(value_states.shape[0], value_states.shape[1], self.num_heads, self.head_size)
+        query_states = query_states.view(bsz, tgt_len, self.num_heads, self.head_size)
+        key_states = key_states.view(bsz, tgt_len, self.num_heads, self.head_size)
+        value_states = value_states.view(bsz, tgt_len, self.num_heads, self.head_size)
         torch.ops.my_ops.llava_attention(attn_output,
                                           query_states,
                                           key_states,

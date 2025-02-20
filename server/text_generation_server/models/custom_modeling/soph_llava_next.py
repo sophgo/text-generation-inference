@@ -139,6 +139,7 @@ class LlavaNextForConditionalGeneration(nn.Module):
         mask = input_ids == self.config.image_token_index
         # Let's pray we have enabled enough slots !
         try:
+            # logger.info(f"***inputs_embeds.shape: {inputs_embeds.shape}, mask.shape: {mask.shape}, image_features.shape: {image_features.shape}")
             inputs_embeds[mask] = image_features.view(-1, image_features.shape[-1])
             """
             #Note: replace the above line with following code to avoid moving data to cpu!
@@ -175,6 +176,7 @@ class LlavaNextForConditionalGeneration(nn.Module):
     ):
         if input_ids.dtype != torch.int32:
             input_ids = input_ids.to(torch.int32)
+        # input_ids_cpu = input_ids.cpu()
         inputs_embeds = self.text_model.embed_tokens(input_ids)
 
         if pixel_values is not None and len(pixel_values) > 0:
@@ -202,7 +204,7 @@ class LlavaNextForConditionalGeneration(nn.Module):
                 )
             mlp_out = torch.empty(selected_image_feature.shape[0], selected_image_feature.shape[1], self.multi_modal_projector.w2.shape[1], dtype=self.multi_modal_projector.w1.dtype, device = selected_image_feature.device)
             image_features = self.multi_modal_projector(mlp_out, selected_image_feature)
-            logger.info(f"***multi_modal_projector finished, start postprocessing and mering text + image ***")
+            logger.info(f"***multi_modal_projector finished, start postprocessing***")
 
             # split up image_features for each of the individual images
             # hence we get a list of image_features, each of shape (5, num_patches, hidden_size)
@@ -266,9 +268,14 @@ class LlavaNextForConditionalGeneration(nn.Module):
                     )
                 new_image_features.append(image_feature)
             image_features = torch.stack(new_image_features, dim=0)
+            """logger.info(f"***image_features postprocessed, start merging text + image ***")
+            if not torch.equal(input_ids.cpu(), input_ids_cpu):
+                logger.info(f"***input_ids have been modified!***")
+                import pdb; pdb.set_trace()"""
             inputs_embeds = self._merge_input_ids_with_image_features(
                 input_ids, inputs_embeds, image_features
             )
+        #logger.info(f"***image_features merged with text, start text_model.model ***")
         hidden_states = self.text_model.model(
             inputs_embeds=inputs_embeds,
             position_ids=position_ids,
@@ -285,6 +292,5 @@ class LlavaNextForConditionalGeneration(nn.Module):
         if lm_head_indices is not None:
             hidden_states = hidden_states[lm_head_indices]
         logits, speculative_logits = self.text_model.lm_head(hidden_states)
-        #logger.info(f'***Text_model.model finished, returning***')
 
         return logits, speculative_logits

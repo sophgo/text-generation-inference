@@ -11,13 +11,13 @@ import base64
 import sys
 import torch_tpu
 import argparse
+import math
 os.environ["USE_PREFIX_CACHING"] = "true"
 from text_generation_server.models.vlm_causal_lm import VlmCausalLMBatch
 from text_generation_server.pb import generate_pb2
 from text_generation_server.models import Model, get_model
-from text_generation_server.models.globals import set_adapter_to_index
+from text_generation_server.models.globals import set_adapter_to_index, BLOCK_SIZE
 from text_generation_server.utils.adapter import AdapterParameters
-from transformers import AutoProcessor
 import soph_config
 from loguru import logger
 
@@ -31,8 +31,11 @@ if os.path.exists(log_file):
     os.remove(log_file)
 logger.add(log_file, level=soph_config.SLOG_LEVEL)
 
-DECODE_TOKEN_LEN = soph_config.DECODE_TOKEN_LEN
-
+MAX_IMG_LEN = 3000  # max token num of image part
+#prompt_header = "User:![]("
+#The following prompt_header may will optimize inference result.
+prompt_header = "A chat between a curious human and an artificial intelligence assistant. \
+                The assistant gives helpful, detailed, and polite answers to the human's questions. USER: ![]("
 question_list = ['What is shown in this image?', 'Tell a story based on the image.']
 def get_pic(img_pth):
     with open(img_pth, "rb") as image_file:
@@ -85,10 +88,6 @@ def defatult_multi_batch_pb(num_request, max_new_tokens, img_pth, question):
     image_instance.data = open(img_pth, "rb").read()
     image_instance.mimetype = "image/jpeg"
 
-    #prompt_header = "User:![]("
-    #The following prompt_header may will optimize inference result.
-    prompt_header = "A chat between a curious human and an artificial intelligence assistant. \
-                    The assistant gives helpful, detailed, and polite answers to the human's questions. USER: ![]("
     img_chunk = generate_pb2.InputChunk(image=image_instance)
     txt_head_chunk = generate_pb2.InputChunk(text = prompt_header)
     txt_tail_chunk = generate_pb2.InputChunk(text = question)
@@ -116,10 +115,10 @@ def defatult_multi_batch_pb(num_request, max_new_tokens, img_pth, question):
     return batch_pb
 
 
-def test_whole_model(model_pth, img_pth, question, max_new_tokens, num_batches):
+def test_whole_model(model_pth, img_pth, question, max_new_tokens, batches):
     model = default_llava_model(model_pth)
-    num_blocks = 1024
-    batches = num_batches
+    num_blocks = max(1024, (math.ceil((MAX_IMG_LEN + max_new_tokens + len(prompt_header) + len(question)) / BLOCK_SIZE) * batches))
+    logger.info(f"***num_blocks assigned for KV cache: {num_blocks}")
     enable_profile = soph_config.ENABLE_PROFILE
     book_keeping = soph_config.PROFILE_BOOK_KEEPING
     decode_only = soph_config.PROFILE_DECODE_ONLY
@@ -166,7 +165,7 @@ def test_whole_model(model_pth, img_pth, question, max_new_tokens, num_batches):
                 #torch.ops.my_ops.disable_profile()
             for key in generated_text.keys():
                 logger.info(f"rank: {RANK}, Batch {key}: {generated_text[key]}")
-            logger.warning(f'FTL: {time_list[0] / 1000**2:.1f}ms, TPS: {batches / np.mean(time_list[1:]) * 1000**3:.1f}')
+        logger.warning(f'FTL: {time_list[0] / 1000**2:.1f}ms, TPS: {batches / np.mean(time_list[1:]) * 1000**3:.1f}')
         del cache_manager
         logger.info(f"-----------------------------")
 
@@ -179,7 +178,7 @@ def main_test():
     parser.add_argument('--max_new_tokens', type=int, default=20, help='Max number of tokens to generate')
     parser.add_argument('--num_batches', type=int, default=1, help='Number of batches to generate')
     args = parser.parse_args()
-    test_whole_model(model_pth=args.model, img_pth=args.image, question=args.text,  max_new_tokens=args.max_new_tokens, num_batches=args.num_batches)
+    test_whole_model(model_pth=args.model, img_pth=args.image, question=args.text,  max_new_tokens=args.max_new_tokens, batches=args.num_batches)
 
 if __name__ == "__main__":
     main_test()
