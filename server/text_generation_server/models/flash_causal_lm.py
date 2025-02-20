@@ -73,14 +73,19 @@ from text_generation_server.utils.import_utils import (
     synchronize,
     get_free_memory,
 )
-from text_generation_server.models.metadata_kernels import (
-    has_triton,
-    copy_next_input_ids_inplace,
-    block_tables_to_ragged,
-    block_tables_to_padded,
-    prepare_position_slot_ids,
-    slots_filtering,
-)
+
+try:
+    import triton
+    from text_generation_server.models.metadata_kernels import (
+        has_triton,
+        copy_next_input_ids_inplace,
+        block_tables_to_ragged,
+        block_tables_to_padded,
+        prepare_position_slot_ids,
+        slots_filtering,
+    )
+except ImportError:
+    has_triton = lambda : False
 
 tracer = trace.get_tracer(__name__)
 
