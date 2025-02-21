@@ -174,7 +174,7 @@ def test_whole_model(
 
     import torch_tpu
 
-    for it in range(1):
+    for it in range(2):
         if it > 0:
             time.sleep(2)
             torch_tpu.tpu.optimer_utils.OpTimer_reset()

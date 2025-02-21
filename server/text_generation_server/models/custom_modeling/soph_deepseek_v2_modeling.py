@@ -61,35 +61,12 @@ def rotate_half(x):
 
 
 # Copied from transformers.models.llama.modeling_llama.apply_rotary_pos_emb
-def apply_rotary_pos_emb(q, k, cos, sin, position_ids, unsqueeze_dim=1):
-    """Applies Rotary Position Embedding to the query and key tensors.
+def apply_rotary_pos_emb(q, k, cos, sin):
+    b, h, d = q.shape
+    q = q.view(b, h, d // 2, 2).transpose(3, 2).reshape(b, h, d)
 
-    Args:
-        q (`torch.Tensor`): The query tensor.
-        k (`torch.Tensor`): The key tensor.
-        cos (`torch.Tensor`): The cosine part of the rotary embedding.
-        sin (`torch.Tensor`): The sine part of the rotary embedding.
-        position_ids (`torch.Tensor`):
-            The position indices of the tokens corresponding to the query and key tensors. For example, this can be
-            used to pass offsetted position ids when working with a KV-cache.
-        unsqueeze_dim (`int`, *optional*, defaults to 1):
-            The 'unsqueeze_dim' argument specifies the dimension along which to unsqueeze cos[position_ids] and
-            sin[position_ids] so that they can be properly broadcasted to the dimensions of q and k. For example, note
-            that cos[position_ids] and sin[position_ids] have the shape [batch_size, seq_len, head_dim]. Then, if q and
-            k have the shape [batch_size, heads, seq_len, head_dim], then setting unsqueeze_dim=1 makes
-            cos[position_ids] and sin[position_ids] broadcastable to the shapes of q and k. Similarly, if q and k have
-            the shape [batch_size, seq_len, heads, head_dim], then set unsqueeze_dim=2.
-    Returns:
-        `tuple(torch.Tensor)` comprising of the query and key tensors rotated using the Rotary Position Embedding.
-    """
-    # cos = cos[position_ids].unsqueeze(unsqueeze_dim)
-    # sin = sin[position_ids].unsqueeze(unsqueeze_dim)
-
-    b, h, s, d = q.shape
-    q = q.view(b, h, s, d // 2, 2).transpose(4, 3).reshape(b, h, s, d)
-
-    b, h, s, d = k.shape
-    k = k.view(b, h, s, d // 2, 2).transpose(4, 3).reshape(b, h, s, d)
+    b, h, d = k.shape
+    k = k.view(b, h, d // 2, 2).transpose(3, 2).reshape(b, h, d)
 
     q_embed = (q * cos) + (rotate_half(q) * sin)
     k_embed = (k * cos) + (rotate_half(k) * sin)
@@ -205,111 +182,13 @@ class DeepseekV2Config(PretrainedConfig):
 class MoEGate(nn.Module):
     def __init__(self, prefix, config, weights):
         super().__init__()
-        self.config = config
-        self.top_k = config.num_experts_per_tok
-        self.n_routed_experts = config.n_routed_experts
-        self.routed_scaling_factor = config.routed_scaling_factor
-        self.scoring_func = config.scoring_func
-        self.alpha = config.aux_loss_alpha
-        self.seq_aux = config.seq_aux
-        self.topk_method = config.topk_method
-        self.n_group = config.n_group
-        self.topk_group = config.topk_group
-
-        # topk selection algorithm
-        self.norm_topk_prob = config.norm_topk_prob
-        self.gating_dim = config.hidden_size
         # gate weight
         weight = weights.get_tensor(f"{prefix}.weight")
         self.weight = nn.Parameter(weight)
 
-        self.reset_parameters()
-
-    def reset_parameters(self) -> None:
-        import torch.nn.init as init
-
-        init.kaiming_uniform_(self.weight, a=math.sqrt(5))
-
     def forward(self, hidden_states):
-        bsz = 1
-        seq_len, h = hidden_states.shape
-        ### compute gating score
-        hidden_states = hidden_states.view(-1, h)
-        logits = F.linear(
-            hidden_states.type(torch.float32), self.weight.type(torch.float32), None
-        )
-        if self.scoring_func == "softmax":
-            scores = logits.softmax(dim=-1, dtype=torch.float32)
-        else:
-            raise NotImplementedError(
-                f"insupportable scoring function for MoE gating: {self.scoring_func}"
-            )
-
-        ### select top-k experts
-        if self.topk_method == "greedy":
-            topk_weight, topk_idx = torch.topk(
-                scores, k=self.top_k, dim=-1, sorted=False
-            )
-        elif self.topk_method == "group_limited_greedy":
-            group_scores = (
-                scores.view(bsz * seq_len, self.n_group, -1).max(dim=-1).values
-            )  # [n, n_group]
-            group_idx = torch.topk(
-                group_scores, k=self.topk_group, dim=-1, sorted=False
-            )[
-                1
-            ]  # [n, top_k_group]
-            group_mask = torch.zeros_like(group_scores)  # [n, n_group]
-            group_mask.scatter_(1, group_idx, 1)  # [n, n_group]
-            score_mask = (
-                group_mask.unsqueeze(-1)
-                .expand(
-                    bsz * seq_len, self.n_group, self.n_routed_experts // self.n_group
-                )
-                .reshape(bsz * seq_len, -1)
-            )  # [n, e]
-            tmp_scores = scores.masked_fill(~score_mask.bool(), 0.0)  # [n, e]
-            topk_weight, topk_idx = torch.topk(
-                tmp_scores, k=self.top_k, dim=-1, sorted=False
-            )
-
-        ### norm gate to sum 1
-        if self.top_k > 1 and self.norm_topk_prob:
-            denominator = topk_weight.sum(dim=-1, keepdim=True) + 1e-20
-            topk_weight = topk_weight / denominator
-        else:
-            topk_weight = topk_weight * self.routed_scaling_factor
-        ### expert-level computation auxiliary loss
-        if self.training and self.alpha > 0.0:
-            scores_for_aux = scores
-            aux_topk = self.top_k
-            # always compute aux loss based on the naive greedy topk method
-            topk_idx_for_aux_loss = topk_idx.view(bsz, -1)
-            if self.seq_aux:
-                scores_for_seq_aux = scores_for_aux.view(bsz, seq_len, -1)
-                ce = torch.zeros(
-                    bsz, self.n_routed_experts, device=hidden_states.device
-                )
-                ce.scatter_add_(
-                    1,
-                    topk_idx_for_aux_loss,
-                    torch.ones(bsz, seq_len * aux_topk, device=hidden_states.device),
-                ).div_(seq_len * aux_topk / self.n_routed_experts)
-                aux_loss = (ce * scores_for_seq_aux.mean(dim=1)).sum(
-                    dim=1
-                ).mean() * self.alpha
-            else:
-                mask_ce = F.one_hot(
-                    topk_idx_for_aux_loss.view(-1), num_classes=self.n_routed_experts
-                )
-                ce = mask_ce.float().mean(0)
-                Pi = scores_for_aux.mean(0)
-                fi = ce * self.n_routed_experts
-                aux_loss = (Pi * fi).sum() * self.alpha
-        else:
-            aux_loss = None
-        return topk_idx, topk_weight, aux_loss
-
+        logits = torch.nn.functional.linear(hidden_states, self.weight)
+        return logits
 
 class SophLlamaRMSNorm(nn.Module):
     def __init__(self, prefix, weights, eps=1e-6):
@@ -476,65 +355,35 @@ class DeepseekV2Attention(torch.nn.Module):
             kv, [self.qk_nope_head_dim, self.value_head_size], dim=-1
         )
 
-        batch_size, heads, head_dim = query_pe.shape
-        query_pe = (
-            query_pe.view(batch_size, heads, head_dim // 2, 2)
-            .transpose(2, 3)
-            .reshape(batch_size, heads, head_dim)
-        )
-        batch_size, heads, head_dim = key_pe.shape
-        key_pe = (
-            key_pe.view(batch_size, heads, head_dim // 2, 2)
-            .transpose(2, 3)
-            .reshape(batch_size, heads, head_dim)
-        )
-        # not supported
-        # self.rotary_emb(query_pe, key_pe, cos, sin)
+        query_pe, key_pe = apply_rotary_pos_emb(query_pe, key_pe, cos, sin)
         
         query[..., self.qk_nope_head_dim :] = query_pe
         key = torch.empty_like(query)
-        # import pdb
-        # pdb.set_trace()
-        error =  key[..., : self.qk_nope_head_dim].to('cpu') - key_nope.to('cpu')
         key[..., : self.qk_nope_head_dim] = key_nope
         key[..., self.qk_nope_head_dim :] = key_pe
 
-        error =  key[..., : self.qk_nope_head_dim].to('cpu') - key_nope.to('cpu')
-        print("***error****",error)
-        print(key.data_ptr())
-        print(key_pe.data_ptr())
-        print(key_nope.data_ptr())
         # We need to pad the heads because Flash Attention does not support
         # qk and v with different head sizes.
-        query = torch.nn.functional.pad(
-            query, (0, self.head_pad_size - self.head_size), value=0
-        )
-        key = torch.nn.functional.pad(
-            key, (0, self.head_pad_size - self.head_size), value=0
-        )
-        # not supported on tpu?
-        value = torch.nn.functional.pad(
-            value.to('cpu'), (0, self.head_pad_size - self.value_head_size), value=0
-        ).to(query.device)
+        paded_value = torch.zeros_like(query, device='cpu').to(query.device)
+        paded_value[..., :self.value_head_size] = value
+        value = paded_value
 
-        
         block_size = kv_cache.value.shape[1]
         if cu_seqlen_prefill is not None:
             # prefill
             save_slots = block_tables
             fetch_slots = None
             torch.ops.my_ops.llama_attention(attention_output[1], query, key, value, kv_cache.key, kv_cache.value,
-                                              cos, sin, input_lengths, save_slots, fetch_slots, mask,
+                                              None, None, input_lengths, save_slots, fetch_slots, mask,
                                               block_tables.size(1), max_s, block_size, self.softmax_scale, 2)
         else :
             # decode
             save_slots = slots.unsqueeze(1)
             fetch_slots = block_tables
+            #paded_cos = torch.empty(cos.shape[0], cos.shape[1], self.head_size, dtype=cos.dtype, device=cos.device)
             torch.ops.my_ops.llama_attention(attention_output[1], query, key, value, kv_cache.key, kv_cache.value,
-                                             cos, sin, input_lengths, save_slots, fetch_slots, mask,
+                                             None, None, input_lengths, save_slots, fetch_slots, mask,
                                              block_tables.size(1), max_s, block_size, self.softmax_scale, 3)
-        import pdb
-        pdb.set_trace()
         # Remove padding.
         # attention_output[1] = attention_output[1][..., : self.value_head_size].contiguous()
         
@@ -570,7 +419,7 @@ class DeepseekV2MLP(nn.Module):
             self.down_weight = weights.get_sharded(f"{prefix}.down_proj.weight", dim=1).transpose(0,1).contiguous()
         self.process_group = weights.process_group
 
-    def forward(self, x, output, cu_seqlen_prefill):
+    def forward(self, x, output, *args):
         if self.quantized:
             torch.ops.my_ops.llama_mlp_gptq_forward(x,
                                                     self.up_qweight, self.up_qzeros, self.up_scales,
@@ -622,45 +471,59 @@ class DeepseekV2MoE(nn.Module):
         else:
             self.shared_experts = None
 
+        self.top_k = config.num_experts_per_tok
+        self.norm_topk_prob = config.norm_topk_prob
 
         self.process_group = weights.process_group
 
-    def forward(self, x: torch.Tensor, out: torch.Tensor, shared_output: torch.Tensor):
-        # import pdb
-        # pdb.set_trace()
+    def forward(
+        self, x: torch.Tensor, out: torch.Tensor,
+        gathered_experts_out_buf: torch.Tensor,
+        shared_expert_out_buf: torch.Tensor,
+        default_device,
+        default_dtype):
+
+        router_logits = self.gate(x)
+        router_logits = router_logits.to('cpu')
+
         if self.shared_experts is not None:
-            shared_output = self.shared_experts(x, shared_output, None)
+            shared_output = self.shared_experts(x, shared_expert_out_buf, None)
         else:
             shared_output = None
 
-        # routed experts
-        topk_idx, topk_weight, aux_loss = self.gate(x)
-        experts_hidden_states = torch.zeros(x.size(0), x.size(1), self.num_experts_per_tok).to(x.dtype).to(x.device)
-        expert_mask = torch.nn.functional.one_hot(topk_idx.to('cpu'), num_classes=self.n_routed_experts).permute(2, 1, 0)
+        routing_weights = F.softmax(router_logits, dim=1, dtype=default_dtype)
+        routing_weights, selected_experts = torch.topk(routing_weights, self.top_k, dim=-1)
+        if self.norm_topk_prob:
+            routing_weights /= routing_weights.sum(dim=-1, keepdim=True)
+        expert_mask = torch.nn.functional.one_hot(selected_experts, num_classes=self.n_routed_experts).permute(2, 1, 0)
+
+        routing_weights_tpu = routing_weights.to(default_device, non_blocking=True)
+
         for expert_idx in range(self.n_routed_experts):
-            idx, top_x = torch.where(expert_mask[expert_idx])
-            # if expert_idx == 0:
-            #     torch_tpu.tpu.synchronize()
-            if top_x.size(0):
+            k_expert_idx, tok_idx = torch.where(expert_mask[expert_idx])
+            if expert_idx == 0:
+                torch_tpu.tpu.synchronize()
+            if tok_idx.size(0):
                 expert_layer = self.experts[expert_idx]
-                top_x_numpy = top_x.numpy()
-                idx_numpy = idx.numpy()
-                num = top_x.shape[0]
-                current_state = x[top_x_numpy]
-                expert_output = torch.empty_like(current_state) if np.any(top_x_numpy) else x[:1]
-                current_hidden_states = expert_layer(current_state, expert_output[0:num,:], None)
-                for i, topx_value in enumerate(top_x_numpy):
-                    experts_hidden_states[top_x_numpy[i], :, idx_numpy[i]] = current_hidden_states[i, :]
-        out = torch.einsum('ijk,ijk->ij', experts_hidden_states, topk_weight[:,None,:].to(x.dtype))
+                tok_idx_numpy = tok_idx.numpy()
+                k_expert_idx_numpy = k_expert_idx.numpy()
+
+                num = tok_idx.shape[0]
+                current_states = x[tok_idx_numpy] if np.any(tok_idx_numpy) else x[:1]
+                current_hidden_states = expert_layer(current_states, out[0:num])
+                for i, tok_i in enumerate(tok_idx_numpy):
+                    gathered_experts_out_buf[tok_i, :, k_expert_idx_numpy[i]] = current_hidden_states[i, :]
+
+        torch.bmm(gathered_experts_out_buf, routing_weights_tpu.unsqueeze(2), out=out.unsqueeze(2))
 
         if shared_output is not None:
             out += shared_output
+
         # Reduce sum
         if self.process_group.size() > 1:
             torch.distributed.all_reduce(out, group=self.process_group)
 
-        return out.view(*x.shape)
-
+        return out
 
 class DeepseekV2Layer(nn.Module):
     def __init__(self, prefix, layer_id, config, weights):
@@ -710,9 +573,12 @@ class DeepseekV2Layer(nn.Module):
         max_s: int,
         mask,
         attn_buffer,
+        rms_buffer,
         mlp_buffer,
-        shared_mlp_buffer,
-        rms_buffer
+        gathered_experts_out_buf: torch.Tensor,
+        shared_expert_out_buf: torch.Tensor,
+        default_device,
+        default_dtype
     ):
         res = self.input_layernorm_soph(rms_buffer, hidden_states, residual)
 
@@ -738,9 +604,15 @@ class DeepseekV2Layer(nn.Module):
         )
         # import pdb
         # pdb.set_trace()
-        self.mlp(rms_buffer, mlp_buffer, shared_mlp_buffer)
 
-        return mlp_buffer, attn_res
+        mlp_output = self.mlp(
+            rms_buffer, mlp_buffer,
+            gathered_experts_out_buf,
+            shared_expert_out_buf,
+            default_device,
+            default_dtype)
+
+        return mlp_output, attn_res
 
 
 class SophTensorEmbedding(nn.Module):
@@ -771,6 +643,7 @@ class DeepseekV2Model(torch.nn.Module):
                     weights,
                 )
                 for layer_id in range(config.num_hidden_layers)
+                #for layer_id in range(2)
             ]
         )
         
@@ -779,10 +652,12 @@ class DeepseekV2Model(torch.nn.Module):
         self.head_size = self.layers[0].self_attn.head_size
         self.num_heads = self.layers[0].self_attn.num_heads
         self.num_key_value_heads = self.layers[0].self_attn.num_key_value_heads
+        self.num_experts_per_tok = config.num_experts_per_tok
 
+        self.qk_rope_head_dim = config.qk_rope_head_dim
         self.rotary_emb = PositionRotaryEmbedding.static(
             config=config,
-            dim=self.head_size,
+            dim=self.qk_rope_head_dim,
             base=config.rope_theta,
             device=weights.device,
         )
@@ -808,17 +683,22 @@ class DeepseekV2Model(torch.nn.Module):
         residual = None
 
         if self.mlp_buffer is None or hidden_states.shape[0] != self.mlp_buffer.shape[0]:
-            self.mlp_buffer = torch.empty_like(hidden_states)
-            self.shared_mlp_buffer = torch.empty_like(hidden_states)
             self.rms_buffer = torch.empty_like(hidden_states)
             self.attn_buffer = []
             self.attn_buffer.append(hidden_states.new_empty(hidden_states.shape[0], (self.num_heads + 2 * self.num_key_value_heads) * self.head_size))
             self.attn_buffer.append(hidden_states.new_empty((hidden_states.shape[0], self.num_heads, self.head_size)))
             self.attn_buffer.append(torch.empty_like(hidden_states))
+
+            self.mlp_buffer = torch.empty_like(hidden_states)
+            self.gathered_experts_out_buf = torch.empty(
+                hidden_states.size(0),
+                hidden_states.size(1),
+                self.num_experts_per_tok,
+                device=default_device, dtype=default_dtype)
+            self.shared_expert_out_buf =torch.empty_like(hidden_states)
         # import pdb
         # pdb.set_trace()
         mlp_buffer = self.mlp_buffer
-        shared_mlp_buffer = self.shared_mlp_buffer
         rms_buffer = self.rms_buffer
         attn_buffer = self.attn_buffer
 
@@ -852,9 +732,12 @@ class DeepseekV2Model(torch.nn.Module):
                 max_s,
                 mask,
                 attn_buffer,
-                mlp_buffer,
-                shared_mlp_buffer,
                 rms_buffer,
+                mlp_buffer,
+                self.gathered_experts_out_buf,
+                self.shared_expert_out_buf,
+                default_device,
+                default_dtype
             )
 
         self.norm_soph(rms_buffer, hidden_states, residual)
