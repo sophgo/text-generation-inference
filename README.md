@@ -303,7 +303,8 @@ Chat模式 VS Generation模式：
 ### TGI模型支持列表
 
 LLM model:
-| model         | weight_type | TP | BATCH | CONTEXT_LEN | DECODE_LEN | TPS    |
+
+| Model         | Weight Type | TP | Batch | CONTEXT_LEN | DECODE_LEN | TPS    |
 |---------------|-------------|----|-------|-------------|------------|--------|
 | Llama2-7B     | fp16        | 1  | 16    | 4096        | 128        | 98.3   |
 | Llama2-7B     | w4a16       | 1  | 16    | 4096        | 128        | 113.2  |
@@ -315,7 +316,7 @@ LLM model:
 
 多模态 model:
 
-| model         | weight_type | TP | BATCH | CONTEXT_LEN | DECODE_LEN | TPS    |
+| Model         | Weight Type | TP | Batch | CONTEXT_LEN | DECODE_LEN | TPS    |
 |---------------|-------------|----|-------|-------------|------------|--------|
 | LLaVa-Next    | fp16        | 1  | 1     | 2974        | 20         | 25.9   |
 | LLaVa-Next    | fp16        | 1  | 8     | 2974        | 20         | 116.6  |
