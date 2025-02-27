@@ -72,7 +72,6 @@ def get_fp8_linear(force_w8a16: bool = False) -> Type[torch.nn.Module]:
 
             return GPTQMarlinFP8Linear
     if SYSTEM == "sophtpu":
-        # convert to bf16
         return SophFp8Linear
     # On other systems let Torch decide if the hardware supports FP8.
     return Fp8Linear
@@ -201,10 +200,6 @@ class HybridFP8UnquantLoader(WeightsLoader):
 
     def get_weights(self, weights: "Weights", prefix: str):
         w = weights.get_tensor(f"{prefix}.weight")
-        # # fp8_cast_bf16 if is attn 
-        # if SYSTEM == 'sophtpu' and 'self_attn' in prefix:
-        #     w = w.to(torch.bfloat16)
-        #     self.to_fp8 = False
         if w.dtype == torch.float8_e4m3fn:
             if self.weight_block_size is not None:
                 scale = weights.get_tensor(f"{prefix}.weight_scale_inv")
@@ -444,33 +439,27 @@ def weight_dequant(x: torch.Tensor, s: torch.Tensor, block_size: int = 128) -> t
     Raises:
         AssertionError: If `x` or `s` are not contiguous or if their dimensions are not 2.
     """
-    assert x.is_contiguous() and s.is_contiguous(), 'Input tensors must be contiguous'
     assert x.dim() == 2 and s.dim() == 2, 'Input tensors must have 2 dimensions'
 
     M, N = x.size()
-    y = torch.empty_like(x, dtype=torch.bfloat16)  # 输出张量
+    m, n = [(i + block_size - 1) // block_size for i in x.size()]
 
-    # 模拟 Triton 的分块计算逻辑
-    for pid_m in range((M + block_size - 1) // block_size):
-        for pid_n in range((N + block_size - 1) // block_size):
-            # 计算当前块的起始和结束索引
-            offs_m_start = pid_m * block_size
-            offs_m_end = min(offs_m_start + block_size, M)
-            offs_n_start = pid_n * block_size
-            offs_n_end = min(offs_n_start + block_size, N)
+    pad = [0 for i in range(4)]
+    if N % block_size:
+        pad[1] = block_size - N % block_size
+    if M % block_size:
+        pad[3] = block_size - M % block_size
 
-            # 提取当前块的量化权重和缩放因子
-            x_block = x[offs_m_start:offs_m_end, offs_n_start:offs_n_end]
-            s_block = s[pid_m, pid_n]  # 假设 s 的每个块对应一个缩放因子
+    if pad:
+        x = F.pad(x, pad)
 
-            # 反量化逻辑：将量化权重乘以缩放因子
-            y_block = x_block.to(torch.bfloat16) * s_block
-            # print(s_block.dtype)
+    bf16_x = x.view(m, block_size, n, block_size).permute(1, 3, 0, 2).to(torch.bfloat16)
+    out = (bf16_x * s).permute(2, 0, 3, 1)
 
-            # 将结果写回输出张量
-            y[offs_m_start:offs_m_end, offs_n_start:offs_n_end] = y_block
-
-    return y
+    if pad:
+        return out.reshape(m * block_size, n * block_size)[:M, :N]
+    else:
+        return out.reshape(M, N)
 
 class SophFp8Linear(torch.nn.Module):
     _device_identity_cache = {}
@@ -486,8 +475,11 @@ class SophFp8Linear(torch.nn.Module):
         weight_block_size: Optional[List[int]] = None,
     ) -> None:
         super().__init__()
-        self.weight = weight_dequant(qweight.to(torch.bfloat16), scale)
-    
+        default_device = qweight.device
+        self.weight = weight_dequant(
+            qweight.to('cpu', dtype=torch.bfloat16),
+            scale.to('cpu')).to(default_device)
+
     @classmethod
     def from_fp8(
         cls,
@@ -510,11 +502,11 @@ class SophFp8Linear(torch.nn.Module):
             dtype=dtype,
             weight_block_size=weight_block_size,
         )
-    
+
     def forward(self, input: torch.Tensor) -> torch.Tensor:
         output = torch.nn.functional.linear(input, self.weight)
         return output
-        
+
 class Fp8Linear(torch.nn.Module):
     _device_identity_cache = {}
 

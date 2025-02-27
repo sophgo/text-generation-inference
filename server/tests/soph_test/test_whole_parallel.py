@@ -152,10 +152,10 @@ def deepseek_chat_wrapper(question):
     res = f"<|begin▁of▁sentence|>User:\n{question}.\n\nAssistant:"
     return res
 
-CHAT_WRAPPER = {"llama": llama_chat_wrapper, "qwen": qwen_chat_wrapper, "qwen7b": qwen_chat_wrapper, 
-                "llama3": llama_chat_wrapper, "llama3-8b": llama_chat_wrapper, 
+CHAT_WRAPPER = {"llama": llama_chat_wrapper, "qwen": qwen_chat_wrapper, "qwen7b": qwen_chat_wrapper,
+                "llama3": llama_chat_wrapper, "llama3-8b": llama_chat_wrapper,
                 "deepseek_v2": deepseek_chat_wrapper, "deepseek_v3": deepseek_chat_wrapper}
-CHAT_WRAPPER_TOKEN_NUM = {"llama": 27, "qwen": 19, "qwen7b":19, "llama3": 27, "llama3-8b": 27, 
+CHAT_WRAPPER_TOKEN_NUM = {"llama": 27, "qwen": 19, "qwen7b":19, "llama3": 27, "llama3-8b": 27,
                           "deepseek_v2":9, "deepseek_v3":9}
 
 

@@ -438,32 +438,17 @@ class DeepseekV3MoE(nn.Module):
         self.moe_intermediate_size = (
             config.moe_intermediate_size // weights.process_group.size()
         )
-        self.routed_scaling_factor = config.routed_scaling_factor
         self.n_routed_experts = config.n_routed_experts
         self.top_k = config.num_experts_per_tok
         self.norm_topk_prob = config.norm_topk_prob
+
+        self.scoring_func = config.scoring_func
+        self.n_group = config.n_group
+        self.topk_group = config.topk_group
+        self.routed_scaling_factor = config.routed_scaling_factor
+
         # Gating
         self.gate = MoEGate(prefix=f"{prefix}.gate", config=config, weights=weights)
-
-        if config.topk_method == "noaux_tc":
-            self.gate.e_score_correction_bias = torch.zeros(
-                config.n_routed_experts, device=weights.device
-            )
-        else:
-            self.gate.e_score_correction_bias = None
-
-        # self.moe_layer = moe_layer_cls(
-        #     prefix=f"{prefix}.experts",
-        #     n_experts=config.n_routed_experts,
-        #     n_expert_group=config.n_group,
-        #     renormalize=config.norm_topk_prob,
-        #     topk=config.num_experts_per_tok,
-        #     topk_group=config.topk_group,
-        #     weights=weights,
-        #     scoring_func=config.scoring_func,#?
-        #     e_score_correction_bias=self.gate.e_score_correction_bias,#?
-        # )
-        # assert isinstance(self.moe_layer, MoELayer)
 
         # routed experts
         self.experts = nn.ModuleList([
@@ -503,18 +488,54 @@ class DeepseekV3MoE(nn.Module):
         else:
             shared_output = None
 
-        routing_weights = F.softmax(router_logits.to(torch.float32), dim=1, dtype=torch.float32)
-        routing_weights, selected_experts = torch.topk(routing_weights, self.top_k, dim=-1)
+        if self.scoring_func == "sigmoid":
+            scores = logits.sigmoid()
+        else:
+            raise NotImplementedError(
+                f"insupportable scoring function for MoE gating: {self.scoring_func}"
+            )
+
+        bsz, seq_len, h = x.shape
+        if self.topk_method == "noaux_tc":
+            scores_for_choice = scores.view(bsz * seq_len, -1) # + self.e_score_correction_bias.unsqueeze(0) bias is all zero so ignore it
+            group_scores = (
+                scores_for_choice.view(bsz * seq_len, self.n_group, -1).topk(2, dim=-1)[0].sum(dim = -1)
+            )  # [n, n_group]
+            group_idx = torch.topk(
+                group_scores, k=self.topk_group, dim=-1, sorted=False
+            )[
+                1
+            ]  # [n, top_k_group]
+            group_mask = torch.zeros_like(group_scores)  # [n, n_group]
+            group_mask.scatter_(1, group_idx, 1)  # [n, n_group]
+            score_mask = (
+                group_mask.unsqueeze(-1)
+                .expand(
+                    bsz * seq_len, self.n_group, self.n_routed_experts // self.n_group
+                )
+                .reshape(bsz * seq_len, -1)
+            )  # [n, e]
+            tmp_scores = scores_for_choice.masked_fill(~score_mask.bool(), 0.0)  # [n, e]
+            _, selected_experts = torch.topk(
+                tmp_scores, k=self.top_k, dim=-1, sorted=False
+            )
+            routing_weights = scores.gather(1, topk_idx)
+        else:
+            raise NotImplementedError(
+                f"insupportable TopK function for MoE gating: {self.topk_method}"
+            )
+
         if self.norm_topk_prob:
-            routing_weights /= routing_weights.sum(dim=-1, keepdim=True)
+            denominator = routing_weights.sum(dim=-1, keepdim=True) + 1e-20
+            routing_weights *= (self.routed_scaling_factor / denominator)
         expert_mask = torch.nn.functional.one_hot(selected_experts, num_classes=self.n_routed_experts).permute(2, 1, 0)
 
         routing_weights_tpu = routing_weights.to(default_device, default_dtype, non_blocking=True)
 
         for expert_idx in range(self.n_routed_experts):
             k_expert_idx, tok_idx = torch.where(expert_mask[expert_idx])
-            # if expert_idx == 0:
-            #     torch_tpu.tpu.synchronize()
+            if expert_idx == 0:
+                torch_tpu.tpu.synchronize()
             if tok_idx.size(0):
                 expert_layer = self.experts[expert_idx]
                 tok_idx_numpy = tok_idx.numpy()
@@ -536,7 +557,6 @@ class DeepseekV3MoE(nn.Module):
             torch.distributed.all_reduce(out, group=self.process_group)
 
         return out
-
 
 class DeepseekV3Layer(nn.Module):
     def __init__(self, prefix, layer_id, config, weights):
