@@ -21,6 +21,8 @@ from text_generation_server.utils.adapter import AdapterParameters
 import soph_config
 from loguru import logger
 
+os.environ['TPU_ALLOCATOR_FREE_DELAY_IN_MS'] = '200000'
+logger.info(f"TPU_ALLOCATOR_FREE_DELAY_IN_MS: {os.environ.get('TPU_ALLOCATOR_FREE_DELAY_IN_MS')}")
 RANK = int(os.environ.get("OMPI_COMM_WORLD_RANK", "0"))
 WORLD_SIZE = int(os.environ.get("OMPI_COMM_WORLD_SIZE", "1"))
 os.environ["MASTER_ADDR"] = "127.0.0.1"

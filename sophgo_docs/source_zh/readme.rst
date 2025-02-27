@@ -239,7 +239,7 @@ Qwen2-72b推理性能
    `LLaVa-Next
    (1.6) <https://huggingface.co/llava-hf/llava-v1.6-vicuna-7b-hf>`__
 2. 准备输入图片 下载测试图片并放置于docker内目录\ ``/data/iamges/``\ 下:
-   `chicken_on_money.jpg <https://raw.githubusercontent.com/huggingface/text-generation-inference/main/integration-tests/images/chicken_on_money.png>`__
+   `chicken_on_money.png <https://raw.githubusercontent.com/huggingface/text-generation-inference/main/integration-tests/images/chicken_on_money.png>`__
 
 通过单测脚本测试LLaVa-Next推理性能
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

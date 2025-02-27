@@ -205,7 +205,7 @@ CONTEXT_LEN=512 DECODE_TOKEN_LEN=32 torchrun --nproc_per_node 2 --nnodes 1 tests
 1. 准备模型权重
 下载模型权重并放置于docker内目录`/data/`下: [LLaVa-Next (1.6)](https://huggingface.co/llava-hf/llava-v1.6-vicuna-7b-hf)
 2. 准备输入图片
-下载测试图片并放置于docker内目录`/data/iamges/`下: [chicken_on_money.jpg](https://raw.githubusercontent.com/huggingface/text-generation-inference/main/integration-tests/images/chicken_on_money.png)
+下载测试图片并放置于docker内目录`/data/iamges/`下: [chicken_on_money.png](https://raw.githubusercontent.com/huggingface/text-generation-inference/main/integration-tests/images/chicken_on_money.png)
 
 #### 通过单测脚本测试LLaVa-Next推理性能
 
