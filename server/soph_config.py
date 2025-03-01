@@ -8,7 +8,7 @@ KVCACHE_BLOCKS = int(os.getenv('KVCACHE_BLOCKS', '1024'))
 
 # Some global variables about DEBUG
 DEBUG_MODE = os.getenv("DEBUG_MODE", "OFF").upper() == "ON"
-DECODE_TOKEN_LEN = int(os.getenv("DECODE_TOKEN_LEN", "40"))
+DECODE_TOKEN_LEN = int(os.getenv("DECODE_TOKEN_LEN", "10"))
 DEBUG_HIDDEN_LAYERS = int(os.getenv("DEBUG_HIDDEN_LAYERS", "1"))
 TENSOR_DUMP = os.getenv("TENSOR_DUMP", "OFF").upper() == "ON"
 TENSOR_DUMP_PATH = os.getenv("TENSOR_DUMP_PATH", "/workspace/dumped_tensors/")

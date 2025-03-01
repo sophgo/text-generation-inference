@@ -52,6 +52,7 @@ if SYSTEM == "rocm":
     except Exception as e:
         raise ImportError(f"Could not load `vllm._custom_ops`. Full error: {e}")
 
+
 # Copied from transformers.models.llama.modeling_llama.rotate_half
 def rotate_half(x):
     """Rotates half the hidden dims of the input."""
@@ -359,7 +360,7 @@ class DeepseekV3Attention(torch.nn.Module):
         )
 
         # RoPE in tgi
-        key_pe = key_pe.repeat(1, self.num_heads, 1).to(query_pe.device).to(query_pe.dtype)
+        # key_pe = key_pe.repeat(1, self.num_heads, 1).to(query_pe.device).to(query_pe.dtype)
         query_pe, key_pe = apply_rotary_pos_emb(query_pe, key_pe, cos, sin)
 
         query[..., self.qk_nope_head_dim :] = query_pe
@@ -416,9 +417,8 @@ class DeepseekV3MLP(nn.Module):
         
         down_proj = weights.get_sharded(f"{prefix}.down_proj.weight", dim=1)
         self.down_weight = down_proj.to('cpu').transpose(0,1).contiguous()
-        self.down_scales = weights.get_sharded(f"{prefix}.down_proj.weight_scale_inv", dim = 1).to('cpu').transpose(0,1).contiguous()
+        self.down_scales = weights.get_sharded(f"{prefix}.down_proj.weight_scale_inv", dim = 1).transpose(0,1).contiguous()
         self.down_weight = self.down_weight.to(down_proj.device)
-        self.down_scales = self.down_scales.to(down_proj.device)
 
     def forward(self, x, output, *args):
         blocksize = 128

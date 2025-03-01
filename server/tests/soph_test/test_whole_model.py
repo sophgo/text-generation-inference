@@ -125,7 +125,7 @@ def llama_chat_wrapper(question):
     return res
 
 def deepseek_chat_wrapper(question):
-    res = f"<|begin▁of▁sentence|>User:\n{question}.\n\nAssistant:"
+    res = f"<｜begin▁of▁sentence｜><｜User｜>What is Deep Learning?<｜Assistant｜>"
     return res
 
 CHAT_WRAPPER = {"llama": llama_chat_wrapper, "qwen": qwen_chat_wrapper, "llama3": llama_chat_wrapper,
