@@ -332,7 +332,8 @@ class DeepseekV3Attention(torch.nn.Module):
         else:
             qa_output = self.q_a_proj(hidden_states)
             qa_output_norm = torch.empty_like(qa_output)
-            query = self.q_b_proj(self.q_a_layernorm(qa_output_norm, qa_output))
+            self.q_a_layernorm(qa_output_norm, qa_output)
+            query = self.q_b_proj(qa_output_norm)
         query = query.view(-1, self.num_heads, self.head_size)
 
         _, query_pe = torch.split(
@@ -387,9 +388,9 @@ class DeepseekV3Attention(torch.nn.Module):
             torch.ops.my_ops.llama_attention(attention_output[1], query, key, value, kv_cache.key, kv_cache.value,
                                              None, None, input_lengths, save_slots, fetch_slots, mask,
                                              block_tables.size(1), max_s, block_size, self.softmax_scale, 3)
-        
-        print("***********after llama attention****************")
-        print("attention_output[1]:", attention_output[1].to('cpu'))
+
+        # logger.info("***********after llama attention****************")
+        # logger.info(f"attention_output[1]:{attention_output[1].to('cpu')}")
         # Remove padding before self.o_proj
         # if self.quantized:
         #     out = self.o_proj(attention_output[1][..., : self.value_head_size].contiguous().view(-1, self.num_heads * self.value_head_size), 
@@ -398,6 +399,8 @@ class DeepseekV3Attention(torch.nn.Module):
         #     out = self.o_proj(attention_output[1][..., : self.value_head_size].contiguous().view(-1, self.num_heads * self.value_head_size))
         
         out = self.o_proj(attention_output[1][..., : self.value_head_size].contiguous().view(-1, self.num_heads * self.value_head_size))
+        # logger.info("***********after llama o_proj****************")
+        # logger.info(f"out:{out.to('cpu')}")
         return out
 
 
@@ -405,23 +408,28 @@ class DeepseekV3Attention(torch.nn.Module):
 class DeepseekV3MLP(nn.Module):
     def __init__(self, prefix, config, weights):
         super().__init__()
+        self.process_group = weights.process_group
         self.up_weight = weights.get_sharded(f"{prefix}.up_proj.weight",dim = 0)
         self.up_scales = weights.get_sharded(f"{prefix}.up_proj.weight_scale_inv",dim = 0)
         self.gate_weight = weights.get_sharded(f"{prefix}.gate_proj.weight",dim = 0)
         self.gate_scales = weights.get_sharded(f"{prefix}.gate_proj.weight_scale_inv",dim = 0)
-        self.down_weight = weights.get_sharded(f"{prefix}.down_proj.weight", dim=1).to('cpu').transpose(0,1).contiguous()
+        
+        down_proj = weights.get_sharded(f"{prefix}.down_proj.weight", dim=1)
+        self.down_weight = down_proj.to('cpu').transpose(0,1).contiguous()
         self.down_scales = weights.get_sharded(f"{prefix}.down_proj.weight_scale_inv", dim = 1).to('cpu').transpose(0,1).contiguous()
-        self.down_weight = self.down_weight.to('tpu')
-        self.down_scales = self.down_scales.to('tpu')
-        self.process_group = weights.process_group
+        self.down_weight = self.down_weight.to(down_proj.device)
+        self.down_scales = self.down_scales.to(down_proj.device)
 
     def forward(self, x, output, *args):
         blocksize = 128
-        torch.ops.my_ops.deepseek_mlp_forward(x, self.up_weight, self.gate_weight, self.down_weight, 
-                                                self.up_scales, self.gate_scales, self.down_scales, 
+        torch.ops.my_ops.deepseek_mlp_forward(x, self.gate_weight, self.up_weight, self.down_weight,
+                                                self.gate_scales, self.up_scales, self.down_scales,
                                                 None, None, None, output, blocksize, False)
-        if self.process_group.size() > 1:
-            torch.distributed.all_reduce(output, group=self.process_group)
+        # logger.info("***********after deepseek mlp****************")
+        # logger.info(f"x:{x.to('cpu')}")
+        # logger.info(f"output:{output.to('cpu')}")
+        # logger.info(f"output:{output.shape}")
+
         return output
 
 
@@ -445,6 +453,7 @@ class DeepseekV3MoE(nn.Module):
         self.scoring_func = config.scoring_func
         self.n_group = config.n_group
         self.topk_group = config.topk_group
+        self.topk_method = config.topk_method
         self.routed_scaling_factor = config.routed_scaling_factor
 
         # Gating
@@ -489,17 +498,17 @@ class DeepseekV3MoE(nn.Module):
             shared_output = None
 
         if self.scoring_func == "sigmoid":
-            scores = logits.sigmoid()
+            scores = router_logits.sigmoid()
         else:
             raise NotImplementedError(
                 f"insupportable scoring function for MoE gating: {self.scoring_func}"
             )
 
-        bsz, seq_len, h = x.shape
+        seq_len, h = x.shape
         if self.topk_method == "noaux_tc":
-            scores_for_choice = scores.view(bsz * seq_len, -1) # + self.e_score_correction_bias.unsqueeze(0) bias is all zero so ignore it
+            scores_for_choice = scores.view(seq_len, -1) # + self.e_score_correction_bias.unsqueeze(0) bias is all zero so ignore it
             group_scores = (
-                scores_for_choice.view(bsz * seq_len, self.n_group, -1).topk(2, dim=-1)[0].sum(dim = -1)
+                scores_for_choice.view(seq_len, self.n_group, -1).topk(2, dim=-1)[0].sum(dim = -1)
             )  # [n, n_group]
             group_idx = torch.topk(
                 group_scores, k=self.topk_group, dim=-1, sorted=False
@@ -511,15 +520,15 @@ class DeepseekV3MoE(nn.Module):
             score_mask = (
                 group_mask.unsqueeze(-1)
                 .expand(
-                    bsz * seq_len, self.n_group, self.n_routed_experts // self.n_group
+                    seq_len, self.n_group, self.n_routed_experts // self.n_group
                 )
-                .reshape(bsz * seq_len, -1)
+                .reshape(seq_len, -1)
             )  # [n, e]
             tmp_scores = scores_for_choice.masked_fill(~score_mask.bool(), 0.0)  # [n, e]
             _, selected_experts = torch.topk(
                 tmp_scores, k=self.top_k, dim=-1, sorted=False
             )
-            routing_weights = scores.gather(1, topk_idx)
+            routing_weights = scores.gather(1, selected_experts)
         else:
             raise NotImplementedError(
                 f"insupportable TopK function for MoE gating: {self.topk_method}"
@@ -613,10 +622,10 @@ class DeepseekV3Layer(nn.Module):
         default_device,
         default_dtype
     ):
-        logger.info("******************before attention***************************")
-        logger.info(f"hidden_states:{hidden_states.to('cpu')}")
-        import pdb
-        pdb.set_trace()
+        # logger.info("******************before attention***************************")
+        # logger.info(f"hidden_states:{hidden_states.to('cpu')}")
+        # import pdb
+        # pdb.set_trace()
         res = self.input_layernorm_soph(rms_buffer, hidden_states, residual)
 
         # Self Attention
@@ -633,10 +642,10 @@ class DeepseekV3Layer(nn.Module):
             mask,
             attn_buffer
         )
-        logger.info("******************after attention***************************")
-        logger.info(f"attn_output:{attn_output.to('cpu')}")
-        import pdb
-        pdb.set_trace()
+        # logger.info("******************after attention***************************")
+        # logger.info(f"attn_output:{attn_output.to('cpu')}")
+        # import pdb
+        # pdb.set_trace()
         # faster post attention rms norm
         attn_res = self.post_attention_layernorm_soph(
             rms_buffer, attn_output, res
@@ -648,10 +657,10 @@ class DeepseekV3Layer(nn.Module):
             shared_expert_out_buf,
             default_device,
             default_dtype)
-        logger.info("******************after mlp***************************")
-        logger.info(f"mlp_output:{mlp_output.to('cpu')}")
-        import pdb
-        pdb.set_trace()
+        # logger.info("******************after mlp***************************")
+        # logger.info(f"mlp_output:{mlp_output.to('cpu')}")
+        # import pdb
+        # pdb.set_trace()
         return mlp_output, attn_res
 
 class SophTensorEmbedding(nn.Module):
@@ -752,7 +761,6 @@ class DeepseekV3Model(torch.nn.Module):
 
         residual = None
         for i, layer in enumerate(self.layers):
-            logger.info(f'layers {i}...')
             hidden_states, residual = layer(
                 hidden_states,
                 residual,
