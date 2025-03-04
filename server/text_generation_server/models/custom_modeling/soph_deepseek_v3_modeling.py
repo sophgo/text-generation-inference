@@ -428,9 +428,12 @@ class DeepseekV3MLP(nn.Module):
         self.down_weight = self.down_weight.to(down_proj.device)
     def forward(self, x, output, *args):
         blocksize = 128
+        # torch.ops.my_ops.deepseek_mlp_forward(x, self.gate_weight, self.up_weight, self.down_weight,
+        #                                         self.gate_scales, self.up_scales, self.down_scales,
+        #                                         None, None, None, output, blocksize, False)
         torch.ops.my_ops.deepseek_mlp_forward(x, self.gate_weight, self.up_weight, self.down_weight,
                                                 self.gate_scales, self.up_scales, self.down_scales,
-                                                None, None, None, output, blocksize, False)
+                                                output, blocksize)
         # logger.info("***********after deepseek mlp****************")
         # logger.info(f"x:{x.to('cpu')}")
         # logger.info(f"output:{output.to('cpu')}")
