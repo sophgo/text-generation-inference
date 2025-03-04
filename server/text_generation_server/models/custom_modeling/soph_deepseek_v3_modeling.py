@@ -249,10 +249,17 @@ class DeepseekV3Attention(torch.nn.Module):
                 f"`num_heads` must be divisible by `num_shards` (got `num_heads`: {self.num_heads} "
                 f"and `num_shards`: {weights.process_group.size()}"
             )
-        self.num_heads = self.num_heads // weights.process_group.size()
-        self.num_key_value_heads = (
-            config.num_key_value_heads // weights.process_group.size()
-        )
+        import soph_config
+        if soph_config.SIMULATE_RANK_NUM > 1:
+            self.num_heads = self.num_heads // soph_config.SIMULATE_RANK_NUM
+            self.num_key_value_heads = (
+                config.num_key_value_heads // soph_config.SIMULATE_RANK_NUM
+            )
+        else:
+            self.num_heads = self.num_heads // weights.process_group.size()
+            self.num_key_value_heads = (
+                config.num_key_value_heads // weights.process_group.size()
+            )
 
         if self.q_lora_rank is None:
             self.q_proj = TensorParallelColumnLinear.load(
@@ -419,7 +426,6 @@ class DeepseekV3MLP(nn.Module):
         self.down_weight = down_proj.to('cpu').transpose(0,1).contiguous()
         self.down_scales = weights.get_sharded(f"{prefix}.down_proj.weight_scale_inv", dim = 1).transpose(0,1).contiguous()
         self.down_weight = self.down_weight.to(down_proj.device)
-
     def forward(self, x, output, *args):
         blocksize = 128
         torch.ops.my_ops.deepseek_mlp_forward(x, self.gate_weight, self.up_weight, self.down_weight,
@@ -443,9 +449,15 @@ class DeepseekV3MoE(nn.Module):
         super().__init__()
 
         self.hidden_dim = config.hidden_size
-        self.moe_intermediate_size = (
-            config.moe_intermediate_size // weights.process_group.size()
+        import soph_config
+        if soph_config.SIMULATE_RANK_NUM > 1:
+            self.moe_intermediate_size = (
+            config.moe_intermediate_size // soph_config.SIMULATE_RANK_NUM
         )
+        else:
+            self.moe_intermediate_size = (
+                config.moe_intermediate_size // weights.process_group.size()
+            )
         self.n_routed_experts = config.n_routed_experts
         self.top_k = config.num_experts_per_tok
         self.norm_topk_prob = config.norm_topk_prob
@@ -562,8 +574,12 @@ class DeepseekV3MoE(nn.Module):
             out += shared_output
 
         # Reduce sum
-        if self.process_group.size() > 1:
-            torch.distributed.all_reduce(out, group=self.process_group)
+        import soph_config
+        if soph_config.SIMULATE_RANK_NUM > 1:
+            pass
+        else:
+            if self.process_group.size() > 1:
+                torch.distributed.all_reduce(out, group=self.process_group)
 
         return out
 
@@ -726,7 +742,6 @@ class DeepseekV3Model(torch.nn.Module):
         default_device = hidden_states.device
         default_dtype = hidden_states.dtype
         residual = None
-
         if self.mlp_buffer is None or hidden_states.shape[0] != self.mlp_buffer.shape[0]:
             self.rms_buffer = torch.empty_like(hidden_states)
             self.attn_buffer = []

@@ -39,6 +39,7 @@ args = parser.parse_args()
 
 RANK = int(os.environ.get("OMPI_COMM_WORLD_RANK", "0"))
 WORLD_SIZE = int(os.environ.get("OMPI_COMM_WORLD_SIZE", "1"))
+SIMULATE_RANK_NUM = int(os.environ.get("SIMULATE_RANK_NUM", "1"))
 os.environ["MASTER_ADDR"] = "127.0.0.1"
 os.environ["MASTER_PORT"] = "6000"
 

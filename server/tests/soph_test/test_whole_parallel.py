@@ -261,4 +261,4 @@ if __name__ == "__main__":
         mode=args.mode)
 
 # DECODE_TOKEN_LEN=64 torchrun --nproc_per_node 2 --nnodes 1 server/tests/soph_test/test_whole_parallel.py
-# torchrun --nproc_per_node 2 --nnodes 1 test_whole_parallel.py --model deepseek_v2
+# torchrun --nproc_per_node 2 --nnodes 1 test_whole_parallel.py --model deepseek_v3

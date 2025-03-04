@@ -1,6 +1,7 @@
 import os
 import ctypes as ct
 
+SIMULATE_RANK_NUM = int(os.getenv("SIMULATE_RANK_NUM", "1"))
 SLOG_LEVEL = os.getenv("SLOG_LEVEL", 'INFO')
 
 USE_SOPHTPU = os.getenv("DEVICE", '').upper() != "GPU"

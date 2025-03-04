@@ -239,8 +239,13 @@ class Weights:
         filename, tensor_name = self.get_filename(tensor_name)
         f = self._get_handle(filename)
         slice_ = f.get_slice(tensor_name)
-        world_size = self.process_group.size()
-        rank = self.process_group.rank()
+        import soph_config
+        if soph_config.SIMULATE_RANK_NUM > 1:
+            world_size = soph_config.SIMULATE_RANK_NUM
+            rank = 0
+        else:
+            world_size = self.process_group.size()
+            rank = self.process_group.rank()
 
         size = slice_.get_shape()[dim]
         name_flags = tensor_name.split('.')
