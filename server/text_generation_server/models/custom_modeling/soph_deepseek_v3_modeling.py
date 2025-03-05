@@ -63,14 +63,22 @@ def rotate_half(x):
 
 # Copied from transformers.models.llama.modeling_llama.apply_rotary_pos_emb
 def apply_rotary_pos_emb(q, k, cos, sin):
-    b, h, d = q.shape
-    q = q.view(b, h, d // 2, 2).transpose(3, 2).reshape(b, h, d)
+    # b, h, d = q.shape
+    # q = q.view(b, h, d // 2, 2).transpose(3, 2).reshape(b, h, d)
 
-    b, h, d = k.shape
-    k = k.view(b, h, d // 2, 2).transpose(3, 2).reshape(b, h, d)
+    # b, h, d = k.shape
+    # k = k.view(b, h, d // 2, 2).transpose(3, 2).reshape(b, h, d)
 
-    q_embed = (q * cos) + (rotate_half(q) * sin)
-    k_embed = (k * cos) + (rotate_half(k) * sin)
+    # q_embed = (q * cos) + (rotate_half(q) * sin)
+    # k_embed = (k * cos) + (rotate_half(k) * sin)
+    qk = torch.cat([q, k], dim=0)
+    b, h, d = qk.shape
+    qk = qk.view(b, h, d // 2, 2).transpose(3, 2).reshape(b, h, d)
+    qk_embed = (qk * cos) + (rotate_half(qk) * sin)
+
+
+    q_embed = qk_embed[: b // 2].contiguous()
+    k_embed = qk_embed[b // 2 : ].contiguous()
     return q_embed, k_embed
 
 
@@ -321,6 +329,10 @@ class DeepseekV3Attention(torch.nn.Module):
         ).repeat_interleave(self.num_groups)
         self.quantized = config.quantize
 
+        self.kv_norm_out = None
+        self.key = None
+        self.zero_value = None
+
     def forward(
         self,
         hidden_states: torch.Tensor,
@@ -339,9 +351,8 @@ class DeepseekV3Attention(torch.nn.Module):
             query = self.q_proj(hidden_states)
         else:
             qa_output = self.q_a_proj(hidden_states)
-            qa_output_norm = torch.empty_like(qa_output)
-            self.q_a_layernorm(qa_output_norm, qa_output)
-            query = self.q_b_proj(qa_output_norm)
+            self.q_a_layernorm(qa_output, qa_output)
+            query = self.q_b_proj(qa_output)
         query = query.view(-1, self.num_heads, self.head_size)
 
         _, query_pe = torch.split(
@@ -355,7 +366,10 @@ class DeepseekV3Attention(torch.nn.Module):
 
         key_pe = key_pe.view(-1, 1, self.qk_rope_head_dim)
         # rmsnorm
-        compressed_kv_norm = torch.empty_like(compressed_kv)
+        # compressed_kv_norm = torch.empty_like(compressed_kv)
+        if self.kv_norm_out is None or self.kv_norm_out.shape[0] != compressed_kv.shape[0]:
+            self.kv_norm_out = torch.empty_like(compressed_kv)
+        compressed_kv_norm = self.kv_norm_out
         self.kv_a_layernorm(compressed_kv_norm, compressed_kv.contiguous())
         # kv_b_proj
         kv = self.kv_b_proj(compressed_kv_norm).view(
@@ -367,17 +381,22 @@ class DeepseekV3Attention(torch.nn.Module):
         )
 
         # RoPE in tgi
-        # key_pe = key_pe.repeat(1, self.num_heads, 1).to(query_pe.device).to(query_pe.dtype)
+        key_pe = key_pe.repeat(1, self.num_heads, 1)
         query_pe, key_pe = apply_rotary_pos_emb(query_pe, key_pe, cos, sin)
 
         query[..., self.qk_nope_head_dim :] = query_pe
-        key = torch.empty_like(query)
+        if self.key is None or self.key.shape[0] !=query.shape[0]:
+            self.key = torch.empty_like(query)
+        key = self.key
+        # key = torch.empty_like(query)
         key[..., : self.qk_nope_head_dim] = key_nope
         key[..., self.qk_nope_head_dim :] = key_pe
 
         # We need to pad the heads because Flash Attention does not support
         # qk and v with different head sizes.
-        paded_value = torch.zeros_like(query, device='cpu').to(query.device)
+        if self.zero_value is None or self.zero_value.shape[0] != value.shape[0]:
+            self.zero_value = torch.zeros(query.shape[0], query.shape[1], query.shape[2], device=query.device).to(torch.bfloat16)
+        paded_value = self.zero_value
         paded_value[..., :self.value_head_size] = value
         value = paded_value
 
@@ -709,6 +728,7 @@ class DeepseekV3Model(torch.nn.Module):
                     weights,
                 )
                 for layer_id in range(config.num_hidden_layers)
+                # for layer_id in range(5)
             ]
         )
         self.norm_soph = SophLlamaRMSNorm(prefix=f"{prefix}.norm", weights=weights, eps=config.rms_norm_eps)
@@ -769,8 +789,8 @@ class DeepseekV3Model(torch.nn.Module):
         cos, sin = self.rotary_emb.get_cos_sin(
             position_ids, max_s, default_dtype
         )
-        cos = cos.repeat(1, 1, 2).to(default_device)
-        sin = sin.repeat(1, 1, 2).to(default_device)
+        cos = cos.repeat(2, 1, 2).to(default_device)
+        sin = sin.repeat(2, 1, 2).to(default_device)
 
          # mask
         mask = None
