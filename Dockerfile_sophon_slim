@@ -46,7 +46,7 @@ RUN cd server && \
     uv sync --frozen --no-install-project && \
     . ./.venv/bin/activate && \
     pwd > .venv/lib/python3.10/site-packages/text_generation_server.pth && \
-    echo source /usr/src/server/.venv/bin/activate > /root/.bashrc && \
+    echo source /usr/src/server/.venv/bin/activate >> /root/.bashrc && \
     uv pip install -r requirements_sophgo.txt --no-cache-dir --index-url ${PIP_INDEX_URL} && \
     mkdir -p /opt/lib && \
     find "$(python -c "import site; print(site.getsitepackages()[0])")/torch/lib/" -name libgomp*.so.1 -exec sh -c 'ln -sf "$(find / -name libomp.so -print -quit)" "/opt/lib/$(basename {})"' \;
