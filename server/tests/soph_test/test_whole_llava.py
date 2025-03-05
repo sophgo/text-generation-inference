@@ -23,10 +23,10 @@ from loguru import logger
 
 os.environ['TPU_ALLOCATOR_FREE_DELAY_IN_MS'] = '200000'
 logger.info(f"TPU_ALLOCATOR_FREE_DELAY_IN_MS: {os.environ.get('TPU_ALLOCATOR_FREE_DELAY_IN_MS')}")
-RANK = int(os.environ.get("OMPI_COMM_WORLD_RANK", "0"))
-WORLD_SIZE = int(os.environ.get("OMPI_COMM_WORLD_SIZE", "1"))
-os.environ["MASTER_ADDR"] = "127.0.0.1"
-os.environ["MASTER_PORT"] = "6000"
+#RANK = int(os.environ.get("OMPI_COMM_WORLD_RANK", "0"))
+#WORLD_SIZE = int(os.environ.get("OMPI_COMM_WORLD_SIZE", "1"))
+RANK = int(os.environ.get("LOCAL_RANK", "0"))
+WORLD_SIZE = int(os.environ.get("LOCAL_WORLD_SIZE", "1"))
 
 log_file = f"{os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))}/run_local_{RANK}.log"
 if os.path.exists(log_file):
@@ -86,6 +86,14 @@ def default_pb_stop_parameters(max_new_tokens=20):
     )
 
 def defatult_multi_batch_pb(num_request, max_new_tokens, img_pth, question):
+    if not os.path.exists(img_pth):
+        import requests as rq
+        os.makedirs(os.path.dirname(img_pth), exist_ok=True)
+        response = rq.get("https://raw.githubusercontent.com/huggingface/text-generation-inference/main/integration-tests/images/chicken_on_money.png")
+        if response.status_code == 200:
+            with open(img_pth, 'wb') as f:
+                f.write(response.content)
+            logger.info(f"Input image does not exist, automatically downloading test image and saved to {img_pth}")
     image_instance = generate_pb2.Image()
     image_instance.data = open(img_pth, "rb").read()
     image_instance.mimetype = "image/jpeg"
@@ -118,6 +126,7 @@ def defatult_multi_batch_pb(num_request, max_new_tokens, img_pth, question):
 
 
 def test_whole_model(model_pth, img_pth, question, max_new_tokens, batches):
+    logger.info(f"current pid: {os.getpid()}")
     model = default_llava_model(model_pth)
     num_blocks = max(1024, (math.ceil((MAX_IMG_LEN + max_new_tokens + len(prompt_header) + len(question)) / BLOCK_SIZE) * batches))
     logger.info(f"***num_blocks assigned for KV cache: {num_blocks}")
@@ -178,9 +187,11 @@ def main_test():
     parser.add_argument('--image', type=str, default='/data/images/chicken_on_money.png', help='Path to input image. (Supported image formats: png, jpg/jpeg)')
     parser.add_argument('--text', type=str, default=question_list[0], help='Prompt text for the image')
     parser.add_argument('--max_new_tokens', type=int, default=20, help='Max number of tokens to generate')
-    parser.add_argument('--num_batches', type=int, default=1, help='Number of batches to generate')
+    parser.add_argument('--batch', type=int, default=1, help='Number of batches to generate')
     args = parser.parse_args()
-    test_whole_model(model_pth=args.model, img_pth=args.image, question=args.text,  max_new_tokens=args.max_new_tokens, batches=args.num_batches)
+    test_whole_model(model_pth=args.model, img_pth=args.image, question=args.text,  max_new_tokens=args.max_new_tokens, batches=args.batch)
 
 if __name__ == "__main__":
     main_test()
+#test llava TP1:python test_whole_llava.py --batch=1
+#test llava TP2:CHIP_MAP=0,1 torchrun --nproc_per_node 2 --nnodes 1 test_whole_llava.py  --batch=2

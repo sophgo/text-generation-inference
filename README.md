@@ -200,25 +200,38 @@ CONTEXT_LEN=512 DECODE_TOKEN_LEN=32 torchrun --nproc_per_node 2 --nnodes 1 tests
 
 > 可通过`CONTEXT_LEN`指定上下文长度，通过`DECODE_TOKEN_LEN`指定最大生成的token数量。
 
-### 测试[LLaVa-Next (1.6)](https://huggingface.co/llava-hf/llava-v1.6-vicuna-7b-hf) 模型推理性能
+### 测试[LLaVa-Next (1.6)] 模型推理性能
 #### 测试输入准备
 1. 准备模型权重
-下载模型权重并放置于docker内目录`/data/`下: [LLaVa-Next (1.6)](https://huggingface.co/llava-hf/llava-v1.6-vicuna-7b-hf)
+下载模型权重并放置于docker内目录`/data/`下: [llava-v1.6-vicuna-7b](https://huggingface.co/liuhaotian/llava-v1.6-vicuna-7b)
 2. 准备输入图片
-下载测试图片并放置于docker内目录`/data/iamges/`下: [chicken_on_money.png](https://raw.githubusercontent.com/huggingface/text-generation-inference/main/integration-tests/images/chicken_on_money.png)
 
 #### 通过单测脚本测试LLaVa-Next推理性能
 
-```python
-python tests/soph_test/test_whole_llava.py --model /data/llava-v1.6-vicuna-7b/  --image /data/images/chicken_on_money.png
-```
+1. 测试单芯性能：
+
+    快速测试：
+    ```python
+    python tests/soph_test/test_whole_llava.py
+    ```
+
+    如需指定运行芯片， 模型/输入路径，生成文本长度，测试batch数目等参数，可参考以下样例：
+
+    ```python
+    CHIP_MAP=1 python tests/soph_test/test_whole_llava.py --model /data/llava-v1.6-vicuna-7b/  --image /data/images/chicken_on_money.png --max_new_tokens 20 --batch 8
+    ```
+
+2. 测试单卡双芯上推理性能
+    ```python
+    CHIP_MAP=0,1 torchrun --nproc_per_node 2 --nnodes 1 test_whole_llava.py  --batch=4
+    ```
 
 #### 通过text-generation-launcher启动LLaVa-Next推理
 1. 启动推理服务器
     在TGI docker中启动推理服务器：
-```shell
-text-generation-launcher --model-id /data/llava-v1.6-vicuna-7b/  --hostname 0.0.0.0 -p 80
-```
+    ```shell
+    text-generation-launcher --model-id /data/llava-v1.6-vicuna-7b/  --hostname 0.0.0.0 -p 80
+    ```
 
 2. 启动客户端
 
@@ -227,10 +240,10 @@ text-generation-launcher --model-id /data/llava-v1.6-vicuna-7b/  --hostname 0.0.
     此服务需要**text-generation**库, 可以通过pip安装：` pip install text-generation`。然后运行：
 
 
-```python
-cd /usr/src/server
-python tests/soph_test/test_client_llava.py --url  http://0.0.0.0:80/ --image /data/images/chicken_on_money.png --text 'What is shown in this image?' --max_new_tokens 20
-```
+    ```python
+    cd /usr/src/server
+    python tests/soph_test/test_client_llava.py --url  http://0.0.0.0:80/ --image /data/images/chicken_on_money.png --text 'What is shown in this image?' --max_new_tokens 20
+    ```
 
 ## 准确率测试
 目前支持在`MMLU`和`C-Eval`两个数据集上对TGI服务进行端到端准确率测试。
@@ -304,6 +317,9 @@ LLM model:
 
 | model         | weight_type | TP | BATCH | CONTEXT_LEN | DECODE_LEN | TPS    |
 |---------------|-------------|----|-------|-------------|------------|--------|
-| LLaVA         | fp16        | 1  | 4     | 2938        | 20         | 52.7   |
+| LLaVa-Next    | fp16        | 1  | 1     | 2974        | 20         | 25.9   |
+| LLaVa-Next    | fp16        | 1  | 8     | 2974        | 20         | 116.6  |
+| LLaVa-Next    | fp16        | 2  | 1     | 2974        | 20         | 37.8   |
+| LLaVa-Next    | fp16        | 2  | 8     | 2974        | 20         | 215.3  |
 
-LLaVa 模型 CONTEXT_LEN 2938指的是imge resolution 640x640→2928 image feature + 10 in text input  
+多模态模型中， CONTEXT_LEN 定义为图像特征转换为 token 序列后，与文本部分共同构成模型的输入上下文长度

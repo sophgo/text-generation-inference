@@ -14,6 +14,12 @@ from text_generation_server.models.flash_causal_lm import (
 )
 from text_generation_server.models.globals import PREFIX_CACHING, ATTENTION
 from loguru import logger
+from text_generation_server.utils import (
+    initialize_torch_distributed_sophon,
+    initialize_torch_distributed,
+    weight_files,
+    Weights,
+)
 from text_generation_server.utils.log import log_master
 from text_generation_server.utils.import_utils import SYSTEM
 from transformers import AutoProcessor
@@ -350,10 +356,33 @@ class VlmCausalLM(FlashCausalLM):
         batch_class=VlmCausalLMBatch,
         revision,
         trust_remote_code: bool,
+        default_dtype: torch.dtype = torch.float16,
+        dtype: Optional[torch.dtype] = None,
         **kwargs,
     ):
         if PREFIX_CACHING:
             raise NotImplementedError("Vlm do not work with prefix caching yet")
+        if SYSTEM == "sophtpu":
+            self.process_group, rank, world_size, device_map = initialize_torch_distributed_sophon()
+        else:
+            self.process_group, rank, world_size = initialize_torch_distributed()
+        if torch.cuda.is_available():
+            device = torch.device(f"cuda:{rank}")
+            dtype = default_dtype if dtype is None else dtype
+        elif SYSTEM == "sophtpu":
+            device = torch.device(f"tpu:{device_map[rank]}")
+            dtype = default_dtype if dtype is None else dtype
+        elif SYSTEM == "ipex":
+            if hasattr(torch, "xpu") and torch.xpu.is_available():
+                device = torch.device(f"xpu:{rank}")
+                dtype = default_dtype if dtype is None else dtype
+            else:
+                device = torch.device("cpu")
+                # Float16 doesn't exist on target.
+                dtype = torch.bfloat16 if dtype is None else dtype
+        else:
+            raise NotImplementedError(f"{model_class} is only available on GPU")
+
         if processor_kwargs is None:
             processor_kwargs = {}
         self.processor = processor_class.from_pretrained(

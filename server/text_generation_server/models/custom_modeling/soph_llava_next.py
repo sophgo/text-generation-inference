@@ -80,10 +80,13 @@ def unpad_image(tensor, original_size):
 class SophLlavaNextMultiModalProjector(nn.Module):
     def __init__(self, prefix, config, weights):
         super().__init__()
-        self.w1 = weights.get_sharded(f"{prefix}.linear_1.weight", dim=0, to_device=False).transpose(0,1).contiguous().to('tpu')
-        self.b1 = weights.get_sharded(f"{prefix}.linear_1.bias", dim=0, to_device=False).contiguous().to('tpu')
-        self.w2 = weights.get_sharded(f"{prefix}.linear_2.weight", dim=1, to_device=False).transpose(0,1).contiguous().to('tpu')
-        self.b2 = weights.get_sharded(f"{prefix}.linear_2.bias", dim=0, to_device=False).contiguous().to('tpu')
+        self.w1 = weights.get_sharded(f"{prefix}.linear_1.weight", dim=0).transpose(0,1).contiguous()
+        self.b1 = weights.get_sharded(f"{prefix}.linear_1.bias", dim=0).contiguous()
+        self.w2 = weights.get_sharded(f"{prefix}.linear_2.weight", dim=1).transpose(0,1).contiguous()
+        self.b2 = None
+        if weights.process_group.rank() == 0:
+            self.b2 = weights.get_tensor(f"{prefix}.linear_2.bias").contiguous()
+        self.process_group = weights.process_group
         self.out_buffer = None
     def forward(self, out_buffer, image_features):
         image_features = image_features.contiguous()
@@ -93,6 +96,8 @@ class SophLlavaNextMultiModalProjector(nn.Module):
                                    self.w1, self.w2,
                                    self.b1, self.b2,
                                    self.out_buffer)
+        if self.process_group.size() > 1:
+            torch.distributed.all_reduce(self.out_buffer, group=self.process_group)
         return self.out_buffer
 
 class LlavaNextForConditionalGeneration(nn.Module):

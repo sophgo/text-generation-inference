@@ -229,33 +229,38 @@ Qwen2-72b推理性能
 
    可通过\ ``CONTEXT_LEN``\ 指定上下文长度，通过\ ``DECODE_TOKEN_LEN``\ 指定最大生成的token数量。
 
-测试\ `LLaVa-Next (1.6) <https://huggingface.co/llava-hf/llava-v1.6-vicuna-7b-hf>`__ 模型推理性能
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+测试[LLaVa-Next (1.6)] 模型推理性能
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 测试输入准备
 ^^^^^^^^^^^^
 
 1. 准备模型权重 下载模型权重并放置于docker内目录\ ``/data/``\ 下:
-   `LLaVa-Next
-   (1.6) <https://huggingface.co/llava-hf/llava-v1.6-vicuna-7b-hf>`__
-2. 准备输入图片 下载测试图片并放置于docker内目录\ ``/data/iamges/``\ 下:
-   `chicken_on_money.png <https://raw.githubusercontent.com/huggingface/text-generation-inference/main/integration-tests/images/chicken_on_money.png>`__
+   `llava-v1.6-vicuna-7b <https://huggingface.co/liuhaotian/llava-v1.6-vicuna-7b>`__
+2. 准备输入图片
 
 通过单测脚本测试LLaVa-Next推理性能
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-.. code:: python
+1. 测试单芯性能：
 
-   python tests/soph_test/test_whole_llava.py --model /data/llava-v1.6-vicuna-7b/  --image /data/images/chicken_on_money.png
+   快速测试： ``python  python tests/soph_test/test_whole_llava.py``
+
+   如需指定运行芯片，
+   模型/输入路径，生成文本长度，测试batch数目等参数，可参考以下样例：
+
+   .. code:: python
+
+      CHIP_MAP=1 python tests/soph_test/test_whole_llava.py --model /data/llava-v1.6-vicuna-7b/  --image /data/images/chicken_on_money.png --max_new_tokens 20 --batch 8
+
+2. 测试单卡双芯上推理性能
+   ``python     CHIP_MAP=0,1 torchrun --nproc_per_node 2 --nnodes 1 test_whole_llava.py  --batch=4``
 
 通过text-generation-launcher启动LLaVa-Next推理
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 1. 启动推理服务器 在TGI docker中启动推理服务器：
-
-.. code:: shell
-
-   text-generation-launcher --model-id /data/llava-v1.6-vicuna-7b/  --hostname 0.0.0.0 -p 80
+   ``shell     text-generation-launcher --model-id /data/llava-v1.6-vicuna-7b/  --hostname 0.0.0.0 -p 80``
 
 2. 启动客户端
 
@@ -264,10 +269,10 @@ Qwen2-72b推理性能
    此服务需要\ **text-generation**\ 库,
    可以通过pip安装：\ ``pip install text-generation``\ 。然后运行：
 
-.. code:: python
+   .. code:: python
 
-   cd /usr/src/server
-   python tests/soph_test/test_client_llava.py --url  http://0.0.0.0:80/ --image /data/images/chicken_on_money.png --text 'What is shown in this image?' --max_new_tokens 20
+      cd /usr/src/server
+      python tests/soph_test/test_client_llava.py --url  http://0.0.0.0:80/ --image /data/images/chicken_on_money.png --text 'What is shown in this image?' --max_new_tokens 20
 
 准确率测试
 ----------
@@ -332,3 +337,29 @@ https://huggingface.co/datasets/ceval/ceval-exam/resolve/main/ceval-exam.zip
 Chat模式 VS Generation模式： -
 Generation模式只会生成一个token，即答案选项。 -
 Chat模式会生成整个推理过程，包含答案选项。
+
+TGI模型支持列表
+~~~~~~~~~~~~~~~
+
+LLM model: \| model \| weight_type \| TP \| BATCH \| CONTEXT_LEN \|
+DECODE_LEN \| TPS \| \|—————|————-|—-|——-|————-|————|——–\| \| Llama2-7B
+\| fp16 \| 1 \| 16 \| 4096 \| 128 \| 98.3 \| \| Llama2-7B \| w4a16 \| 1
+\| 16 \| 4096 \| 128 \| 113.2 \| \| Qwen2-7B \| w4a16 \| 4 \| 16 \| 4096
+\| 128 \| 1361.3 \| \| Qwen2-72B \| w4a16 \| 8 \| 16 \| 4096 \| 128 \|
+439.5 \| \| Llama3.1-8B \| w4a16 \| 8 \| 16 \| 4096 \| 128 \| 1235.7 \|
+\| Llama3.1-70B \| fp16 \| 8 \| 8 \| 4096 \| 128 \| 138.8 \| \|
+Llama3.1-70B \| w4a16 \| 8 \| 16 \| 65536 \| 128 \| 82.6 \|
+
+多模态 model:
+
+========== =========== == ===== =========== ========== =====
+model      weight_type TP BATCH CONTEXT_LEN DECODE_LEN TPS
+========== =========== == ===== =========== ========== =====
+LLaVa-Next fp16        1  1     2974        20         25.9
+LLaVa-Next fp16        1  8     2974        20         116.6
+LLaVa-Next fp16        2  1     2974        20         37.8
+LLaVa-Next fp16        2  8     2974        20         215.3
+========== =========== == ===== =========== ========== =====
+
+多模态模型中， CONTEXT_LEN 定义为图像特征转换为 token
+序列后，与文本部分共同构成模型的输入上下文长度

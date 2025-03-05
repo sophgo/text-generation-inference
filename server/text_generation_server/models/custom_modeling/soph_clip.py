@@ -187,14 +187,21 @@ class SophCLIPAttention(nn.Module):
 class SophCLIPMLP(nn.Module):
     def __init__(self, prefix, config, weights):
         super().__init__()
-        self.config = config
-        self.w1 = weights.get_sharded(f"{prefix}.fc1.weight", dim=0, to_device=False).transpose(0,1).contiguous().to('tpu')
-        self.b1 = weights.get_sharded(f"{prefix}.fc1.bias", dim=0, to_device=False).contiguous().to('tpu')
-        self.w2 = weights.get_sharded(f"{prefix}.fc2.weight", dim=1, to_device=False).transpose(0,1).contiguous().to('tpu')
-        self.b2 = weights.get_sharded(f"{prefix}.fc2.bias", dim=0, to_device=False).contiguous().to('tpu')
+        self.tp_rank = weights.process_group.rank()
+        self.group_size = weights.process_group.size()
+        self.w1 = weights.get_sharded(f"{prefix}.fc1.weight", dim=0).transpose(0,1).contiguous()
+        self.b1 = weights.get_sharded(f"{prefix}.fc1.bias", dim=0).contiguous()
+        self.w2 = weights.get_sharded(f"{prefix}.fc2.weight", dim=1).transpose(0,1).contiguous()
+        self.b2 = None
+        if weights.process_group.rank() == 0:
+            self.b2 = weights.get_tensor(f"{prefix}.fc2.bias").contiguous()
+        self.process_group = weights.process_group
+        # logger.info(f"***CLIPMLP: RANK-{ weights.process_group.rank()}; w1 shape: {self.w1.shape}, b1 shape: {self.b1.shape}, w2 shape: {self.w2.shape}, b2 shape: {self.b2.shape}")
 
     def forward(self, mlp_out, hidden_states: torch.Tensor) -> torch.Tensor:
         torch.ops.my_ops.llava_mlp(hidden_states, self.w1, self.w2, self.b1, self.b2, mlp_out)
+        if self.process_group.size() > 1:
+            torch.distributed.all_reduce(mlp_out, group=self.process_group)
         return mlp_out
 
 class CLIPEncoderLayer(nn.Module):
