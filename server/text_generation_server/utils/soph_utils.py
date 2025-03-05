@@ -1,0 +1,289 @@
+import torch
+import torch.nn.functional as F
+
+from loguru import logger
+
+
+def cpu_rmsnorm(hidden_states, weight, variance_epsilon):
+    # origin cpu
+    variance = hidden_states.pow(2).mean(-1, keepdim=True)
+    hidden_states = hidden_states * torch.rsqrt(variance + variance_epsilon)
+    # convert into half-precision if necessary
+    if weight.dtype in [torch.float16, torch.bfloat16]:
+        hidden_states = hidden_states.to(weight.dtype)
+    output = weight * hidden_states
+    return output
+
+
+def cpu_rope(x, cos, sin, mask_coeff):
+    x_temp = torch.concat((x[..., 64:], x[..., :64]), dim=-1)
+    x = x * cos + x_temp * mask_coeff * sin
+    return x
+
+
+def cpu_attn_decode(
+    attention_out,
+    q,
+    k,
+    v,
+    k_cache,
+    v_cache,
+    cos,
+    sin,
+    input_lengths,
+    save_slots,
+    fetch_slots,
+    mask,
+    slots_size,
+    mask_size,
+    block_size,
+    softmax_scale,
+    func_type,
+):
+
+    logger.debug(f"softmax_scale : {softmax_scale}")
+    # QK RoPE
+    mask_coeff = torch.ones(128, dtype=torch.float16)
+    mask_coeff[:64] *= -1.0
+
+    kcache_fla = k_cache.flatten(0, 1)
+    vcache_fla = v_cache.flatten(0, 1)
+    logger.debug(f"v shape: {v.shape}")
+    logger.debug(f"kcache_fla shape: {kcache_fla.shape}")
+    logger.debug(f"vcache_fla shape: {vcache_fla.shape}")
+    b_res = []
+    for i in range(q.shape[0]):
+        q_emb = cpu_rope(q[i], cos, sin, mask_coeff)
+        k_emb = cpu_rope(k[i], cos, sin, mask_coeff)
+        kcache_fla[save_slots[i][0]] = k_emb[i]
+        vcache_fla[save_slots[i][0]] = v[i]
+        # select concat kvcache
+        k_cache_sel = kcache_fla[
+            fetch_slots[i][0] : fetch_slots[i][0] + input_lengths[i]
+        ]
+        v_cache_sel = vcache_fla[
+            fetch_slots[i][0] : fetch_slots[i][0] + input_lengths[i]
+        ]
+        logger.debug(f"k_cache_sel shape: {k_cache_sel.shape}")
+        logger.debug(f"v_cache_sel shape: {v_cache_sel.shape}")
+        # calc qk
+        q_emb = q_emb[i].unsqueeze(1).contiguous()  # [32,1,128]
+        k_cache_sel = k_cache_sel.permute(1, 2, 0).contiguous()  # [32,128,7]
+        v_cache_sel = v_cache_sel.permute(1, 0, 2).contiguous()  # [32,7,128]
+        logger.debug(f"k_cache_sel shape: {k_cache_sel.shape}")
+        logger.debug(f"v_cache_sel shape: {v_cache_sel.shape}")
+
+        q_emb = q_emb.contiguous().to("cuda:0")
+        k_cache_sel = k_cache_sel.contiguous().to("cuda:0")
+        v_cache_sel = v_cache_sel.contiguous().to("cuda:0")
+        res = torch.matmul(q_emb, k_cache_sel) * softmax_scale
+        logger.debug(f"res_qk shape: {res.shape}")
+        # softmax qk
+        res = F.softmax(res, dim=-1)
+        res = torch.matmul(res, v_cache_sel)
+        res = res.permute(1, 0, 2).contiguous().cpu()
+        logger.debug(f"i: {i}, output shape: {res.shape}")
+        b_res.append(res)
+    res = torch.concat(b_res, dim=0)
+    attention_out.copy_(res)
+    logger.debug(f"{attention_out=}")
+    logger.debug(f"{attention_out.shape}")
+
+def copy_files(src_dir, dst_dir, exclude_ext=".safetensors"):
+    import os, shutil
+    if not os.path.exists(dst_dir):
+        os.makedirs(dst_dir)
+    for item in os.listdir(src_dir):
+        src_path = os.path.join(src_dir, item)
+        dst_path = os.path.join(dst_dir, item)
+        if src_path.endswith(exclude_ext):
+            continue
+        if os.path.isdir(src_path):
+            copy_files(src_path, dst_path, exclude_ext)
+        else:
+            shutil.copy2(src_path, dst_path)
+
+def dequant(qweight, qzeros, scales, bits, groupsize):
+    weight_split = torch.empty((qweight.shape[0]*(32//bits), qweight.shape[1]), dtype=torch.uint8)
+    weight_split.view(qweight.shape[0], 32//bits, -1)[:] = qweight.unsqueeze(1) >> (torch.arange(32//bits) * bits).unsqueeze(1)
+    weight_split &= 0xF
+
+    # Optimize zeros splitting
+    zeros_split = torch.empty((qzeros.shape[0], qzeros.shape[1] * (32//bits)), dtype=torch.uint8)
+    zeros_split.view(qzeros.shape[0], -1, 32//bits)[:] = qzeros.unsqueeze(-1) >> (torch.arange(32//bits) * bits)
+    zeros_split &= 0xF
+
+    # z = z + 1
+    zeros_split += 1
+
+    # Optimize w = w - z
+    zeros = zeros_split.repeat_interleave(groupsize, dim=0)
+    dequant_weight = weight_split.to(torch.int8) - zeros
+
+    # Optimize scale expansion and multiplication
+    scale = scales.repeat_interleave(groupsize, dim=0)
+    dequant_weight = dequant_weight * scale
+
+    return dequant_weight.contiguous()
+
+def reorder_mm_weight(tensor):
+    tensor = tensor.t().contiguous().view(dtype=torch.uint8)
+    return tensor
+
+def reorder_mm_zeros(tensor):
+    tensor = tensor.view(dtype=torch.uint8)
+
+    # Reshape and permute
+    tensor = tensor.reshape(tensor.shape[0] // 2, 2, -1)
+    tensor = tensor.permute(1, 0, 2)
+
+    # Create output tensor
+    qzeros = torch.zeros((tensor.shape[1], tensor.shape[2] * 2), dtype=torch.uint8)
+
+    # Vectorized operations
+    qzeros[:, ::2] = (tensor[0] & 0x0f) | ((tensor[1] & 0x0f) << 4)
+    qzeros[:, 1::2] = (tensor[0] & 0xf0) >> 4 | (tensor[1] & 0xf0)
+
+    return qzeros.t().contiguous()
+
+def reorder_mm_scale(scales, qzeros):
+    scales = scales.t().contiguous().view(dtype=torch.uint8)
+    qzeros = reorder_mm_zeros(qzeros)
+    tensor = torch.cat((scales, qzeros), axis=-1).contiguous()
+    return tensor
+
+def reorder_mlp_qweight(tensor):
+    tensor = tensor.t().contiguous().view(dtype=torch.uint8)
+    return tensor
+
+def reorder_mlp_scales_up_gate(tensor):
+    tensor = tensor.t().contiguous()
+    return tensor
+
+def reorder_mlp_qzeros_up_gate(tensor):
+    bits = 4
+    tensor = tensor.view(dtype=torch.uint8)
+
+    # Reshape and permute
+    tensor = tensor.reshape(tensor.shape[0] // 2, 2, -1)
+    tensor = tensor.permute(1, 0, 2)
+
+    # Create output tensor
+    qzeros = torch.zeros((tensor.shape[1], tensor.shape[2] * 2), dtype=torch.uint8)
+
+    # Vectorized operations
+    qzeros[:, ::2] = (tensor[0] & 0x0f) | ((tensor[1] & 0x0f) << 4)
+    qzeros[:, 1::2] = (tensor[0] & 0xf0) >> 4 | (tensor[1] & 0xf0)
+
+    return qzeros.t().contiguous()
+
+def reorder_mlp_scales_down(tensor):
+    tensor = tensor.contiguous()
+    return tensor
+
+def reorder_mlp_qzeros_down(tensor):
+    bits = 4
+    tensor = tensor.view(dtype=torch.uint8)
+
+    # Reshape and permute
+    tensor = tensor.reshape(tensor.shape[0] // 2, 2, -1)
+    tensor = tensor.permute(1, 0, 2)
+
+    # Create output tensor
+    qzeros = torch.zeros((tensor.shape[1], tensor.shape[2] * 2), dtype=torch.uint8)
+
+    # Vectorized operations
+    qzeros[:, ::2] = (tensor[0] & 0x0f) | ((tensor[1] & 0x0f) << 4)
+    qzeros[:, 1::2] = (tensor[0] & 0xf0) >> 4 | (tensor[1] & 0xf0)
+
+    return qzeros.contiguous()
+
+def llama_w4a16_reorder(src_weight_file, dst_weight_file):
+    from safetensors import safe_open
+    from safetensors.torch import save_file
+    import re
+    new_tensors = {}
+    with safe_open(src_weight_file, framework="pt", device="cpu") as f:
+        for t_name in f.keys():
+            tensor = f.get_tensor(t_name)
+            if re.match('.*\.self_attn.*\.qweight$', t_name):
+                tensor = reorder_mm_weight(tensor)
+            elif re.match('.*\.self_attn.*\.scales$', t_name):
+                qzeros_name = t_name.replace('scales', 'qzeros')
+                qzeros_tensor = f.get_tensor(qzeros_name)
+                tensor = reorder_mm_scale(tensor, qzeros_tensor)
+            elif re.match('.*\.mlp.*\.qweight$', t_name):
+                tensor = reorder_mlp_qweight(tensor)
+            elif re.match('.*\.mlp\.(up|gate)_proj\.qzeros$', t_name):
+                tensor = reorder_mlp_qzeros_up_gate(tensor)
+            elif re.match('.*\.mlp\.down_proj\.qzeros$', t_name):
+                tensor = reorder_mlp_qzeros_down(tensor)
+            elif re.match('.*\.mlp\.(up|gate)_proj\.scales$', t_name):
+                tensor = reorder_mlp_scales_up_gate(tensor)
+            elif re.match('.*\.mlp\.down_proj\.scales$', t_name):
+                tensor = reorder_mlp_scales_down(tensor)
+            new_tensors[t_name] = tensor
+    save_file(new_tensors, dst_weight_file)
+
+def llama_w4a16_dequant(src_weight_file, dst_weight_file, bits, groupsize):
+    from safetensors import safe_open
+    from safetensors.torch import save_file
+    import re
+    new_tensors = {}
+    with safe_open(src_weight_file, framework="pt", device="cpu") as f:
+        for t_name in f.keys():
+            matched = re.match('(.*(self_attn|mlp)\..*_proj).*', t_name)
+            if matched:
+                prefix = matched.group(1)
+                print(prefix)
+                qweight = f.get_tensor(f'{prefix}.qweight')
+                qzeros = f.get_tensor(f'{prefix}.qzeros')
+                scales = f.get_tensor(f'{prefix}.scales')
+                tensor = dequant(qweight, qzeros, scales, bits, groupsize)
+                if 'self_attn' in t_name:
+                    tensor = tensor.T.contiguous()
+                new_tensors[f'{prefix}.weight'] = tensor
+    save_file(new_tensors, dst_weight_file)
+
+
+def weight_reorder(model_id, quantize):
+    from loguru import logger
+    import os
+
+    reorder_path = f"{model_id}-reorder"
+    if not os.path.exists(reorder_path):
+        logger.warning(f"Start weight reorder process...")
+        if quantize == "gptq":
+            copy_files(model_id, reorder_path, ".safetensors")
+            for filename in os.listdir(model_id):
+                if filename.endswith(".safetensors"):
+                    llama_w4a16_reorder(
+                        os.path.join(model_id, filename),
+                        os.path.join(reorder_path, filename),
+                    )
+        logger.warning(f"Weight reorder success.")
+    return reorder_path
+
+
+def weight_dequant(model_id, quantize):
+    from loguru import logger
+    from text_generation_server.utils.quantization import _get_quantizer_config
+    import os
+
+    quant_config = _get_quantizer_config(model_id, None)
+
+    dequant_path = f"{model_id}-dequant"
+    if not os.path.exists(dequant_path):
+        logger.warning(f"Start weight dequant process...")
+        if quantize == "gptq":
+            copy_files(model_id, dequant_path, ".safetensors")
+            for filename in os.listdir(model_id):
+                if filename.endswith(".safetensors"):
+                    llama_w4a16_dequant(
+                        os.path.join(model_id, filename),
+                        os.path.join(dequant_path, filename),
+                        quant_config.bits,
+                        quant_config.groupsize
+                    )
+        logger.warning(f"Weight dequant success.")
+    return dequant_path

@@ -187,9 +187,9 @@ except ImportError as e:
     SUPPORTS_WINDOWING = False
     FLASH_ATTENTION = False
 
-import soph_config
-if soph_config.USE_SOPHTPU:
-    from text_generation_server.models.flash_llama import (
+# some of above packages may not be imported success, but FlashLlamaForCausalLM is enough for tpu device
+if SYSTEM == 'sophtpu':
+    from text_generation_server.models.custom_modeling.soph_llama_modeling import (
         FlashLlamaForCausalLM,
     )
 
@@ -654,6 +654,15 @@ def get_model(
         raise ValueError(
             f"The backend {SYSTEM} does not support sliding window attention that is used by the model type {model_type}. To use this model nonetheless with the {SYSTEM} backend, please launch TGI with the argument `--max-input-tokens` smaller than sliding_window={sliding_window} (got here max_input_tokens={max_input_tokens})."
         )
+    
+    if SYSTEM == 'sophtpu' and quantize:
+        reorder_id = weight_reorder(model_id, quantize)
+        dequant_id = weight_dequant(model_id, quantize)
+        logger.error(f'{dequant_id=}, {reorder_id=}')
+        if reorder_id:
+            model_id = reorder_id
+        if dequant_id:
+            set_dequant_id(dequant_id)
 
     if model_type == DEEPSEEK_V2:
         if FLASH_ATTENTION:

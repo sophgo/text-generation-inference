@@ -95,7 +95,7 @@ def compare_all(tpu_name, gpu_name):
 
 # torch.set_printoptions(sci_mode=False, precision=8)
 
-tpu_file = '34_FlashLlamaModel_output.pth'
-gpu_file = '51_FlashLlamaModel_output.pth'
+tpu_file = '73_2_0_FlashLlamaModel_output.pth'
+gpu_file = '63_2_0_FlashLlamaModel_output.pth'
 # compare_tensor(tpu_file, gpu_file, 3)
 compare_all(tpu_file, gpu_file)

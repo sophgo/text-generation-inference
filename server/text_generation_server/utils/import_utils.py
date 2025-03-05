@@ -4,7 +4,9 @@ import os
 
 
 import importlib.util
-
+import soph_config
+if soph_config.USE_SOPHTPU:
+    import torch_tpu
 
 def is_ipex_available():
     return importlib.util.find_spec("intel_extension_for_pytorch") is not None
@@ -29,6 +31,9 @@ def get_xpu_free_memory(device, memory_fraction):
     )
     return free_memory
 
+def get_tpu_free_memory(device, memory_fraction):
+    free_memory = 64 * 1024**3
+    return free_memory
 
 def get_cpu_free_memory(device, memory_fraction):
     import psutil
@@ -71,6 +76,12 @@ elif hasattr(torch, "xpu") and torch.xpu.is_available():
     empty_cache = torch.xpu.empty_cache
     synchronize = torch.xpu.synchronize
     get_free_memory = get_xpu_free_memory
+elif torch.tpu.is_available():
+    SYSTEM = 'sophtpu'
+    empty_cache = noop
+    # synchronize = torch_tpu.tpu.synchronize()
+    synchronize = noop
+    get_free_memory = get_tpu_free_memory
 else:
     SYSTEM = "cpu"
 

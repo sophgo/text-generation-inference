@@ -69,7 +69,21 @@ class GPTQWeight(Weight):
                 )
 
             return ExllamaQuantLinear(self, bias)
+        elif SYSTEM == "sophtpu":
+            from text_generation_server.layers.gptq.quant_linear import SophQuantLinear
+
+            return SophQuantLinear(
+                self.qweight,
+                self.qzeros,
+                self.scales,
+                self.g_idx,
+                bias,
+                self.bits,
+                self.groupsize,
+            )
         else:
+            from text_generation_server.layers.gptq.quant_linear import QuantLinear
+
             return QuantLinear(
                 self.qweight,
                 self.qzeros,

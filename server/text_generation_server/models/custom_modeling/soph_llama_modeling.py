@@ -1,80 +1,240 @@
 # coding=utf-8
 
+from contextlib import contextmanager
+from typing import List, Optional, Tuple
+
 import torch
 import torch.distributed
 
 from torch import nn
-from transformers.configuration_utils import PretrainedConfig
+import torch.nn.functional as F
+from transformers.activations import ACT2FN
+
+from text_generation_server.utils.import_utils import SYSTEM
+
+from text_generation_server.layers import (
+    TensorParallelRowLinear,
+    TensorParallelColumnLinear,
+    TensorParallelEmbedding,
+    SpeculativeHead,
+    TensorParallelMultiAdapterLinear,
+    TensorParallelAdapterRowLinear,
+)
+from text_generation_server.layers.rotary import PositionRotaryEmbedding
+from text_generation_server.layers.layernorm import (
+    FastRMSNorm,
+)
+from text_generation_server.utils.weights import (
+    UnquantizedWeight,
+    Weights,
+)
+from text_generation_server.layers.fp8 import HybridFP8UnquantLoader
+
+from text_generation_server.layers.linear import (
+    get_linear
+)
+
+from text_generation_server.layers.attention.common import (
+    Seqlen
+)
+
+from text_generation_server.layers.gptq import (
+    GPTQWeightsLoader, GPTQWeight
+)
+
 from typing import Optional, List, Tuple
 import os
 import time
 import soph_config
 import torch_tpu
-
-from text_generation_server.utils.layers import (
-    PositionRotaryEmbedding,
-    TensorParallelRowLinear,
-    TensorParallelColumnLinear,
-    TensorParallelEmbedding,
-    TensorParallelHead,
-    get_linear,
-)
-
 from loguru import logger
 
-import torch.nn.functional as F
-
-
-class LlamaConfig(PretrainedConfig):
-    def __init__(
-        self,
-        vocab_size=32000,
-        hidden_size=4096,
-        intermediate_size=11008,
-        num_hidden_layers=32,
-        num_attention_heads=32,
-        num_key_value_heads=None,
-        hidden_act="silu",
-        max_position_embeddings=2048,
-        initializer_range=0.02,
-        rms_norm_eps=1e-6,
-        use_cache=True,
-        pad_token_id=0,
-        bos_token_id=1,
-        eos_token_id=2,
-        pretraining_tp=1,
-        tie_word_embeddings=False,
-        rope_scaling=None,
-        rope_theta=10000.0,
-        **kwargs,
-    ):
-        self.vocab_size = vocab_size
-        self.max_position_embeddings = max_position_embeddings
-        self.hidden_size = hidden_size
-        self.intermediate_size = intermediate_size
-        self.num_hidden_layers = num_hidden_layers
-        self.num_attention_heads = num_attention_heads
-
-        # for backward compatibility
-        if num_key_value_heads is None:
-            num_key_value_heads = num_attention_heads
-
-        self.num_key_value_heads = num_key_value_heads
-        self.hidden_act = hidden_act
-        self.initializer_range = initializer_range
-        self.rms_norm_eps = rms_norm_eps
-        self.pretraining_tp = pretraining_tp
-        self.use_cache = use_cache
-        self.rope_scaling = rope_scaling
-        self.rope_theta = rope_theta
-
-        super().__init__(
-            pad_token_id=pad_token_id,
-            bos_token_id=bos_token_id,
-            eos_token_id=eos_token_id,
-            tie_word_embeddings=tie_word_embeddings,
-            **kwargs,
+@contextmanager
+def no_fp8(weights: Weights):
+    """De-activate fp8 auto conversion for the duration of this context manager"""
+    weights_loader = weights.weights_loader
+    if isinstance(weights_loader, HybridFP8UnquantLoader) and weights_loader.to_fp8:
+        weights_loader = HybridFP8UnquantLoader(
+            weights_loader.activation_scale_ub, to_fp8=False
         )
+
+    with weights.use_loader(weights_loader):
+        yield
+
+# def _load_gqa(config, prefix: str, weights):
+#         assert config.hidden_size % config.num_attention_heads == 0
+#         assert config.num_attention_heads % weights.process_group.size() == 0
+
+#         weight = weights.get_multi_weights_col(
+#             prefixes=[f"{prefix}.q_proj", f"{prefix}.k_proj", f"{prefix}.v_proj"],
+#             quantize=config.quantize,
+#             dim=0,
+#         )
+
+#         if config.quantize not in ["gptq", "awq"]:
+#             weight = weight.to(dtype=weights.dtype).to(device=weights.device)
+
+#             head_size = config.hidden_size // config.num_attention_heads
+#             num_heads = config.num_attention_heads // weights.process_group.size()
+#             num_key_value_heads = config.num_key_value_heads // weights.process_group.size()
+#             assert list(weight.shape) == [
+#                 (num_heads + 2 * num_key_value_heads) * head_size,
+#                 config.hidden_size,
+#             ], f"{list(weight.shape)} != {[(num_heads + 2 * config.num_key_value_heads) * head_size, config.hidden_size]}"
+
+#         return TensorParallelColumnLinear(
+#             get_linear(weight, bias=None)
+#         )
+
+# def _load_attention(config, prefix, weights, is_prefill):
+#     if config.num_attention_heads != config.num_key_value_heads:
+#         return _load_gqa(config, prefix, weights)
+#     else:
+#         if config.model_type == "baichuan":
+#             return TensorParallelColumnLinear.load_qkv(
+#                 config,
+#                 prefix=f"{prefix}.W_pack",
+#                 weights=weights,
+#                 bias=False,
+#             )
+#         else:
+#             if config.quantize == 'gptq':
+#                 if is_prefill:
+#                     # TODO: correct the prefixes name for dequant weights
+#                     prefixes=[f"{prefix}.q_proj", f"{prefix}.k_proj", f"{prefix}.v_proj"]
+#                     weight = weights.get_multi_weights_col(
+#                         prefixes, dim=0
+#                     )
+#                     return FastLinear(weight=weight, bias=None)
+#                 else:
+#                     prefixes=[f"{prefix}.q_proj", f"{prefix}.k_proj", f"{prefix}.v_proj"]
+#                     weight = weights.get_multi_weights_col(
+#                         prefixes, dim=0
+#                     )
+#                     qweight, qzeros, scales, g_idx, bits, groupsize, _ = weight
+#                     return QuantLinear(
+#                         qweight,
+#                         qzeros,
+#                         scales,
+#                         g_idx,
+#                         None,
+#                         bits,
+#                         groupsize,
+#                     )
+#             else:
+#                 prefixes=[f"{prefix}.q_proj", f"{prefix}.k_proj", f"{prefix}.v_proj"]
+#                 weight = weights.get_multi_weights_col(
+#                     prefixes, dim=0
+#                 )
+#                 return FastLinear(weight=weight, bias=None)
+
+def load_attention(config, prefix: str, weights, layer_id):
+    # Only defined in granite.
+    bias = getattr(config, "attention_bias", False)
+    head_size = config.hidden_size // config.num_attention_heads
+    sizes = None
+    prefixes = None
+
+    if config.model_type == "phi3":
+        prefix = f"{prefix}.qkv_proj"
+        base_layer = TensorParallelColumnLinear.load_qkv(
+            config,
+            prefix=prefix,
+            weights=weights,
+            bias=bias,
+            num_heads=config.num_attention_heads,
+            num_key_value_heads=config.num_key_value_heads,
+        )
+    elif config.model_type == "baichuan":
+        prefix = f"{prefix}.W_pack"
+        base_layer = TensorParallelColumnLinear.load_qkv(
+            config,
+            prefix=prefix,
+            weights=weights,
+            bias=bias,
+            num_heads=config.num_attention_heads,
+            num_key_value_heads=config.num_key_value_heads,
+        )
+    else:
+        prefixes = ["q_proj", "k_proj", "v_proj"]
+        sizes = [
+            head_size * config.num_attention_heads,
+            head_size * config.num_key_value_heads,
+            head_size * config.num_key_value_heads,
+        ]
+
+        if isinstance(weights.weights_loader, GPTQWeightsLoader):
+            qweight = torch.cat(
+                [weights.get_sharded(f"{prefix}.{p}.qweight", dim=0, to_dtype=False) for p in prefixes], dim=0
+            )
+            scales = torch.cat(
+                [weights.get_sharded(f"{prefix}.{p}.scales", dim=0, to_dtype=False) for p in prefixes], dim=0
+            )
+            weight = GPTQWeight(
+                qweight=qweight,
+                qzeros=None,
+                scales=scales,
+                g_idx=None,
+                bits=weights.weights_loader.bits,
+                groupsize=weights.weights_loader.groupsize,
+                use_awq_kernel=weights.weights_loader.quantize == "awq",
+                use_exllama=False,
+            )
+            if bias:
+                b = [weights.get_sharded(f"{p}.bias", dim=0) for p in prefixes]
+                bias = torch.cat(b, dim=0)
+            else:
+                bias = None
+            base_layer = TensorParallelColumnLinear(get_linear(weight, bias))
+        else:
+            base_layer = TensorParallelColumnLinear.load_multi(
+                config,
+                prefixes=[f"{prefix}.q_proj", f"{prefix}.k_proj", f"{prefix}.v_proj"],
+                dim=0,
+                weights=weights,
+                bias=bias,
+            )
+
+    return TensorParallelMultiAdapterLinear.load(
+        base_layer=base_layer,
+        layer_id=layer_id,
+        layer_names=prefixes,
+        sizes=sizes,
+        process_group=weights.process_group,
+    )
+
+
+def load_oproj(config, prefix: str, weights, layer_id):
+    if isinstance(weights.weights_loader, GPTQWeightsLoader):
+        bias = getattr(config, "attention_bias", False)
+        qweight = weights.get_sharded(f"{prefix}.o_proj.qweight", dim=0, to_dtype=False)
+        qzeros = weights.get_tensor(f"{prefix}.o_proj.qzeros", to_dtype=False)
+        scales = weights.get_tensor(f"{prefix}.o_proj.scales", to_dtype=False)
+
+        if bias and weights.process_group.rank() == 0:
+            bias = weights.get_tensor(f"{prefix}.bias", to_dtype=False)
+        else:
+            bias = None
+        weight = GPTQWeight(
+            qweight=qweight,
+            qzeros=qzeros,
+            scales=scales,
+            g_idx=None,
+            bits=weights.weights_loader.bits,
+            groupsize=weights.weights_loader.groupsize,
+            use_awq_kernel=weights.weights_loader.quantize == "awq",
+            use_exllama=False,
+        )
+        return TensorParallelRowLinear(
+            get_linear(weight, bias),
+            process_group=weights.process_group,
+        )
+    return TensorParallelRowLinear.load(
+        config,
+        prefix=f"{prefix}.o_proj",
+        weights=weights,
+        bias=False,
+    )
 
 
 class SophLlamaRMSNorm(nn.Module):
@@ -88,197 +248,36 @@ class SophLlamaRMSNorm(nn.Module):
         if residual is not None:
             hidden_states += residual
         residual = hidden_states
-
-        # # fp32 tpu
-        # ori_dtype = hidden_states.dtype
-        # hidden_states_fp32 = hidden_states.to(torch.float32)
-        # weight_fp32 = self.weight.to(torch.float32)
-        # output_fp32 = torch.empty_like(hidden_states_fp32)
-        # torch.ops.my_ops.rmsnorm_forward(hidden_states_fp32, weight_fp32, None, output_fp32, hidden_states_fp32.dim()-1, self.variance_epsilon)
-        # return output_fp32.to(ori_dtype), residual
-
-        # # origin cpu
-        # # RMSNorm will be computed on CPU due to precission problem
-        # # TODO fix precission problem of RMSNorm
-        # device = hidden_states.device
-        # hidden_states = hidden_states.cpu()
-        # hidden_states = hidden_states.to(torch.float32)
-        # variance = hidden_states.pow(2).mean(-1, keepdim=True)
-        # hidden_states = hidden_states * torch.rsqrt(
-        #     variance + self.variance_epsilon
-        # )
-        # # convert into half-precision if necessary
-        # if self.weight.dtype in [torch.float16, torch.bfloat16]:
-        #     hidden_states = hidden_states.to(self.weight.dtype)
-        # output = self.weight.cpu() * hidden_states
-        # return output.to(device), residual
-
-        torch.ops.my_ops.rmsnorm_forward(hidden_states, self.weight, None, output, hidden_states.dim()-1, self.variance_epsilon)
+        torch.ops.my_ops.rmsnorm_forward(
+            hidden_states,
+            self.weight,
+            None,
+            output,
+            hidden_states.dim() - 1,
+            self.variance_epsilon,
+        )
         return residual
 
-
-class SophLlamaAttention():
-    def __init__(self) -> None:
-        '''
-        q, k, v (tokens, heads, heads_size)
-        kv_cache (blocks, block_size, heads, heads_size)
-        cos, sin (tokens, 1, 128)
-        input_lengths (first_len, seconde_len, third_len, ...)
-        save_slots [[], [], []]
-        fetch_slots // prefill: None, decode: [[], [], []]
-        slots_size fetch_slots.size(1)
-        attention_out (tokens, heads, heads_size)
-        mask  // prefill: (max_length, max_length), decode: None
-        mask_size max_length
-        block_size  // tokens num of one block
-        softmax_scale // attention scale
-        '''
-        pass
-
-    @staticmethod
-    def cpu_rope(x, cos, sin, mask_coeff):
-        x_temp = torch.concat((x[..., 64:], x[..., :64]), dim=-1)
-        x = x * cos + x_temp * mask_coeff * sin
-        return x
-
-    @staticmethod
-    def cpu_decode_process(attention_out, q, k, v, k_cache, v_cache,
-                                        cos, sin, input_lengths, save_slots, fetch_slots, mask,
-                                        slots_size, mask_size, block_size, softmax_scale, func_type):
-
-        logger.debug(f'softmax_scale : {softmax_scale}')
-        # QK RoPE
-        mask_coeff = torch.ones(128, dtype=torch.float16)
-        mask_coeff[:64] *= -1.
-
-        kcache_fla = k_cache.flatten(0,1)
-        vcache_fla = v_cache.flatten(0,1)
-        logger.debug(f'v shape: {v.shape}')
-        logger.debug(f'kcache_fla shape: {kcache_fla.shape}')
-        logger.debug(f'vcache_fla shape: {vcache_fla.shape}')
-        b_res = []
-        for i in range(q.shape[0]):
-            q_emb = SophLlamaAttention.cpu_rope(q[i], cos, sin, mask_coeff)
-            k_emb = SophLlamaAttention.cpu_rope(k[i], cos, sin, mask_coeff)
-            kcache_fla[save_slots[i][0]] = k_emb[i]
-            vcache_fla[save_slots[i][0]] = v[i]
-            # select concat kvcache
-            k_cache_sel = kcache_fla[fetch_slots[i][0]:fetch_slots[i][0]+input_lengths[i]]
-            v_cache_sel = vcache_fla[fetch_slots[i][0]:fetch_slots[i][0]+input_lengths[i]]
-            logger.debug(f'k_cache_sel shape: {k_cache_sel.shape}')
-            logger.debug(f'v_cache_sel shape: {v_cache_sel.shape}')
-            # calc qk
-            q_emb = q_emb[i].unsqueeze(1).contiguous()#[32,1,128]
-            k_cache_sel = k_cache_sel.permute(1, 2, 0).contiguous()#[32,128,7]
-            v_cache_sel = v_cache_sel.permute(1, 0, 2).contiguous()#[32,7,128]
-            logger.debug(f'k_cache_sel shape: {k_cache_sel.shape}')
-            logger.debug(f'v_cache_sel shape: {v_cache_sel.shape}')
-
-            q_emb = q_emb.contiguous().to('cuda:0')
-            k_cache_sel = k_cache_sel.contiguous().to('cuda:0')
-            v_cache_sel = v_cache_sel.contiguous().to('cuda:0')
-            res = torch.matmul(q_emb, k_cache_sel) * softmax_scale
-            logger.debug(f'res_qk shape: {res.shape}')
-            # softmax qk
-            res = F.softmax(res, dim=-1)
-            res = torch.matmul(res, v_cache_sel)
-            res = res.permute(1,0,2).contiguous().cpu()
-            logger.debug(f'i: {i}, output shape: {res.shape}')
-            b_res.append(res)
-        res = torch.concat(b_res, dim=0)
-        attention_out.copy_(res)
-        logger.debug(f'{attention_out=}')
-        logger.debug(f'{attention_out.shape}')
-
-
-    @staticmethod
-    def PrefillProcess(attention_out, q, k, v, k_cache, v_cache,
-                      cos, sin, input_lengths, save_slots, fetch_slots, mask,
-                      slots_size, mask_size, block_size, softmax_scale):
-        torch.ops.my_ops.llama_attention(attention_out, q, k, v, k_cache, v_cache,
-                                        cos, sin, input_lengths, save_slots, fetch_slots, mask,
-                                        slots_size, mask_size, block_size, softmax_scale, 2)
-
-
-    @staticmethod
-    def DecodeProcess(attention_out, q, k, v, k_cache, v_cache,
-                      cos, sin, input_lengths, save_slots, fetch_slots, mask,
-                      slots_size, mask_size, block_size, softmax_scale):
-        torch.ops.my_ops.llama_attention(attention_out, q, k, v, k_cache, v_cache,
-                                         cos, sin, input_lengths, save_slots, fetch_slots, mask,
-                                         slots_size, mask_size, block_size, softmax_scale, 3)
-        # device = attention_out.device
-        # attention_out_tmp = attention_out.contiguous().cpu()
-        # k_cache_tmp = k_cache.contiguous().cpu()
-        # v_cache_tmp = v_cache.contiguous().cpu()
-        # SophLlamaAttention.cpu_decode_process(attention_out_tmp, q.cpu(), k.cpu(), v.cpu(), k_cache_tmp, v_cache_tmp,
-        #                                  cos.cpu(), sin.cpu(), input_lengths.cpu(), save_slots.cpu(), fetch_slots.cpu(), mask,
-        #                                  slots_size, mask_size, block_size, softmax_scale, 3)
-        # logger.error(f'{attention_out_tmp=}')
-        # attention_out.copy_(attention_out_tmp.contiguous().to(device))
-        # k_cache.copy_(k_cache_tmp.contiguous().to(device))
-        # v_cache.copy_(v_cache_tmp.contiguous().to(device))
-        # logger.error(f'{attention_out.cpu()}')
-
-    @staticmethod
-    def load_attention(config, prefix, weights, **kwargs):
-        if config.num_attention_heads != config.num_key_value_heads:
-            return SophLlamaAttention._load_gqa(config, prefix, weights)
-        else:
-            if config.model_type == "baichuan":
-                return TensorParallelColumnLinear.load_qkv(
-                    config,
-                    prefix=f"{prefix}.W_pack",
-                    weights=weights,
-                    bias=False,
-                )
-            else:
-                return TensorParallelColumnLinear.load_multi(
-                    config,
-                    prefixes=[f"{prefix}.q_proj", f"{prefix}.k_proj", f"{prefix}.v_proj"],
-                    dim=0,
-                    weights=weights,
-                    bias=False,
-                    **kwargs
-                )
-
-    @staticmethod
-    def _load_gqa(config, prefix: str, weights):
-        assert config.hidden_size % config.num_attention_heads == 0
-        assert config.num_attention_heads % weights.process_group.size() == 0
-
-        weight = weights.get_multi_weights_col(
-            prefixes=[f"{prefix}.q_proj", f"{prefix}.k_proj", f"{prefix}.v_proj"],
-            quantize=config.quantize,
-            dim=0,
-        )
-
-        if config.quantize not in ["gptq", "awq"]:
-            weight = weight.to(dtype=weights.dtype).to(device=weights.device)
-
-            head_size = config.hidden_size // config.num_attention_heads
-            num_heads = config.num_attention_heads // weights.process_group.size()
-            num_key_value_heads = config.num_key_value_heads // weights.process_group.size()
-            assert list(weight.shape) == [
-                (num_heads + 2 * num_key_value_heads) * head_size,
-                config.hidden_size,
-            ], f"{list(weight.shape)} != {[(num_heads + 2 * config.num_key_value_heads) * head_size, config.hidden_size]}"
-
-        return TensorParallelColumnLinear(
-            get_linear(weight, bias=None, quantize=config.quantize)
-        )
 
 class FlashLlamaAttention(torch.nn.Module):
     def __init__(
         self,
+        index: int,
         prefix: str,
         config,
         weights,
+        dequant_weights = None
     ):
         super().__init__()
         self.num_heads = config.num_attention_heads
         self.hidden_size = config.hidden_size
         self.head_size = self.hidden_size // self.num_heads
+
+        # Setting defaults for baichuan custom config which doesn't apply them.
+        config.rope_theta = getattr(config, "rope_theta", 10000)
+        config.num_key_value_heads = getattr(
+            config, "num_key_value_heads", config.num_attention_heads
+        )
 
         self.softmax_scale = self.head_size**-0.5
 
@@ -290,50 +289,13 @@ class FlashLlamaAttention(torch.nn.Module):
         self.num_heads = self.num_heads // weights.process_group.size()
         self.num_key_value_heads = (config.num_key_value_heads // weights.process_group.size())
 
-        operations_decode = {
-            'weight': self.reorder_weight_scale,
-            'scales': self.reorder_weight_scale,
-            'zeros': self.reorder_zeros
-        }
-        self.query_key_value_prefill = SophLlamaAttention.load_attention(config, prefix, weights, is_prefill=True)
-        self.query_key_value_decode = SophLlamaAttention.load_attention(config, prefix, weights, is_prefill=False, operation=operations_decode)
+        self.query_key_value = load_attention(config, prefix, weights, index)
+        self.o_proj = load_oproj(config, prefix, weights, index)
 
-        self.o_proj_prefill = TensorParallelRowLinear.load(
-            config,
-            prefix=f"{prefix}.o_proj",
-            weights=weights,
-            bias=False,
-            is_prefill=True,
-        )
-        self.o_proj_decode = TensorParallelRowLinear.load(
-            config,
-            prefix=f"{prefix}.o_proj",
-            weights=weights,
-            bias=False,
-            is_prefill=False,
-            operation=operations_decode
-        )
-
-
-    def reorder_weight_scale(self, tensor):
-        tensor = tensor.t().contiguous().view(dtype=torch.uint8)
-        return tensor
-
-    def reorder_zeros(self, tensor):
-        tensor = tensor.view(dtype=torch.uint8)
-
-        # Reshape and permute
-        tensor = tensor.reshape(tensor.shape[0] // 2, 2, -1)
-        tensor = tensor.permute(1, 0, 2)
-
-        # Create output tensor
-        qzeros = torch.zeros((tensor.shape[1], tensor.shape[2] * 2), dtype=torch.uint8)
-
-        # Vectorized operations
-        qzeros[:, ::2] = (tensor[0] & 0x0f) | ((tensor[1] & 0x0f) << 4)
-        qzeros[:, 1::2] = (tensor[0] & 0xf0) >> 4 | (tensor[1] & 0xf0)
-
-        return qzeros.t().contiguous()
+        self.quantized = config.quantize
+        if config.quantize:
+            self.query_key_value_dequant = load_attention(config, prefix, dequant_weights, index)
+            self.o_proj_dequant = load_oproj(config, prefix, dequant_weights, index)
 
     def forward(
         self,
@@ -346,15 +308,14 @@ class FlashLlamaAttention(torch.nn.Module):
         slots,
         input_lengths,
         max_s,
+        adapter_data,
         mask,
         attn_output
     ):
-        if cu_seqlen_prefill is not None:
-            qkv = self.query_key_value_prefill(hidden_states)
-            # if cu_seqlen_prefill is None:
-            #     soph_config.torch_tensor_dump(qkv, 'qkv.pth')
+        if self.quantized and cu_seqlen_prefill is not None:
+            qkv = self.query_key_value_dequant(hidden_states, adapter_data)
         else:
-            qkv = self.query_key_value_decode(hidden_states)
+            qkv = self.query_key_value(hidden_states, adapter_data)
         query, key, value = qkv.split(
             [
                 self.head_size * self.num_heads,
@@ -368,67 +329,51 @@ class FlashLlamaAttention(torch.nn.Module):
         key = kv_view(key)
         value = kv_view(value)
 
-        # attn_output = torch.empty_like(query)
-        # kv_cache[1] => [num_blocks, block_size, num_heads, head_size]
         block_size = kv_cache[1].shape[1]
         if cu_seqlen_prefill is not None:
             # prefill
             save_slots = block_tables
             fetch_slots = None
-            SophLlamaAttention.PrefillProcess(attn_output, query, key, value, kv_cache[0], kv_cache[1],
+            torch.ops.my_ops.llama_attention(attn_output, query, key, value, kv_cache[0], kv_cache[1],
                                               cos, sin, input_lengths, save_slots, fetch_slots, mask,
-                                              block_tables.size(1), max_s, block_size, self.softmax_scale)
-            out = self.o_proj_prefill(attn_output.view(-1, self.num_heads * self.head_size))
+                                              block_tables.size(1), max_s, block_size, self.softmax_scale, 2)
         else :
             # decode
             save_slots = slots.unsqueeze(1)
             fetch_slots = block_tables
-            SophLlamaAttention.DecodeProcess(attn_output, query, key, value, kv_cache[0], kv_cache[1],
+            torch.ops.my_ops.llama_attention(attn_output, query, key, value, kv_cache[0], kv_cache[1],
                                              cos, sin, input_lengths, save_slots, fetch_slots, mask,
-                                             block_tables.size(1), max_s, block_size, self.softmax_scale)
-            out = self.o_proj_decode(attn_output.view(-1, self.num_heads * self.head_size))
+                                             block_tables.size(1), max_s, block_size, self.softmax_scale, 3)
+        if self.quantized and cu_seqlen_prefill is not None:
+            out = self.o_proj_dequant(attn_output.view(-1, self.num_heads * self.head_size))
+        else:
+            out = self.o_proj(attn_output.view(-1, self.num_heads * self.head_size))
         return out
 
 class SophLlamaMLP(nn.Module):
-    def __init__(self, prefix, config, weights):
+    def __init__(self, prefix, config, weights, index, dequant_weights=None):
         super().__init__()
 
-        operation = {
-            'qweight': self.reorder_qweight,
-            'qzeros_up_gate': self.reorder_qzeros_up_gate,
-            'scales_up_gate': self.reorder_scales_up_gate,
-            'qzeros_down': self.reorder_qzeros_down,
-            'scales_down': self.reorder_scales_down
-        }
         self.quantized = config.quantize
-        if self.quantized:
-            bits, groupsize, _, _ = weights._get_gptq_params()
-            self.bits = bits
-            self.groupsize = groupsize
+        if config.quantize:
+            assert isinstance(weights.weights_loader, GPTQWeightsLoader)
+            # bits, groupsize, _, _ = weights.weights_loader._get_gptq_params(weights)
+            self.bits = weights.weights_loader.bits
+            self.groupsize = weights.weights_loader.groupsize
             #prefill
-            up_qweight = weights.get_sharded(f"{prefix}.up_proj.qweight",dim = 0, to_device=False)
-            up_qzeros = weights.get_sharded(f"{prefix}.up_proj.qzeros",dim = 0, to_device=False)
-            up_scales = weights.get_sharded(f"{prefix}.up_proj.scales",dim = 0, to_device=False)
-            gate_qweight = weights.get_sharded(f"{prefix}.gate_proj.qweight",dim = 0, to_device=False)
-            gate_qzeros = weights.get_sharded(f"{prefix}.gate_proj.qzeros",dim = 0, to_device=False)
-            gate_scales = weights.get_sharded(f"{prefix}.gate_proj.scales",dim = 0, to_device=False)
-            down_qweight = weights.get_sharded(f"{prefix}.down_proj.qweight",dim = 1, to_device=False)
-            down_qzeros = weights.get_sharded(f"{prefix}.down_proj.qzeros",dim = 1, to_device=False)
-            down_scales = weights.get_sharded(f"{prefix}.down_proj.scales",dim = 1, to_device=False)
-            self.up_weight = weights.dequant(up_qweight, up_qzeros, up_scales, bits, groupsize).to(device=weights.device)
-            self.gate_weight = weights.dequant(gate_qweight, gate_qzeros, gate_scales, bits, groupsize).to(device=weights.device)
-            self.down_weight = weights.dequant(down_qweight, down_qzeros, down_scales, bits, groupsize).to(device=weights.device)
+            self.up_weight = dequant_weights.get_sharded(f"{prefix}.up_proj.weight", dim=0, to_dtype=False)
+            self.gate_weight = dequant_weights.get_sharded(f"{prefix}.gate_proj.weight", dim=0, to_dtype=False)
+            self.down_weight = dequant_weights.get_sharded(f"{prefix}.down_proj.weight", dim=1, to_dtype=False)
             #decode
-            self.up_qweight = weights.get_sharded(f"{prefix}.up_proj.qweight",dim = 1, operation = operation['qweight'])
-            self.up_qzeros = weights.get_sharded(f"{prefix}.up_proj.qzeros",dim = 1, operation = operation['qzeros_up_gate'])
-            self.up_scales = weights.get_sharded(f"{prefix}.up_proj.scales",dim = 1, operation = operation['scales_up_gate'])
-            self.gate_qweight = weights.get_sharded(f"{prefix}.gate_proj.qweight",dim = 1, operation = operation['qweight'])
-            self.gate_qzeros = weights.get_sharded(f"{prefix}.gate_proj.qzeros",dim = 1, operation = operation['qzeros_up_gate'])
-            self.gate_scales = weights.get_sharded(f"{prefix}.gate_proj.scales",dim = 1, operation = operation['scales_up_gate'])
-            self.down_qweight = weights.get_sharded(f"{prefix}.down_proj.qweight",dim = 0, operation = operation['qweight'])
-            self.down_qzeros = weights.get_sharded(f"{prefix}.down_proj.qzeros",dim = 1, operation = operation['qzeros_down'])
-            self.down_scales = weights.get_sharded(f"{prefix}.down_proj.scales",dim = 1, operation = operation['scales_down'])
-
+            self.up_qweight = weights.get_sharded(f"{prefix}.up_proj.qweight",dim = 1, to_dtype=False)
+            self.up_qzeros = weights.get_sharded(f"{prefix}.up_proj.qzeros",dim = 1, to_dtype=False)
+            self.up_scales = weights.get_sharded(f"{prefix}.up_proj.scales",dim = 1, to_dtype=False)
+            self.gate_qweight = weights.get_sharded(f"{prefix}.gate_proj.qweight",dim = 1, to_dtype=False)
+            self.gate_qzeros = weights.get_sharded(f"{prefix}.gate_proj.qzeros",dim = 1, to_dtype=False)
+            self.gate_scales = weights.get_sharded(f"{prefix}.gate_proj.scales",dim = 1, to_dtype=False)
+            self.down_qweight = weights.get_sharded(f"{prefix}.down_proj.qweight",dim = 0, to_dtype=False)
+            self.down_qzeros = weights.get_sharded(f"{prefix}.down_proj.qzeros",dim = 1, to_dtype=False)
+            self.down_scales = weights.get_sharded(f"{prefix}.down_proj.scales",dim = 1, to_dtype=False)
         else:
             self.up_weight = weights.get_sharded(f"{prefix}.up_proj.weight", dim=0).transpose(0,1).contiguous()
             self.gate_weight = weights.get_sharded(f"{prefix}.gate_proj.weight", dim=0).transpose(0,1).contiguous()
@@ -436,50 +381,10 @@ class SophLlamaMLP(nn.Module):
 
         self.process_group = weights.process_group
 
-    def reorder_qweight(self,tensor):
-        tensor = tensor.t().contiguous().view(dtype=torch.uint8)
-        return tensor
-    def reorder_scales_up_gate(self,tensor):
-        tensor = tensor.t().contiguous()
-        return tensor
-    def reorder_qzeros_up_gate(self,tensor):
-        tensor = tensor.view(dtype=torch.uint8)
-
-        # Reshape and permute
-        tensor = tensor.reshape(tensor.shape[0] // 2, 2, -1)
-        tensor = tensor.permute(1, 0, 2)
-
-        # Create output tensor
-        qzeros = torch.zeros((tensor.shape[1], tensor.shape[2] * 2), dtype=torch.uint8)
-
-        # Vectorized operations
-        qzeros[:, ::2] = (tensor[0] & 0x0f) | ((tensor[1] & 0x0f) << 4)
-        qzeros[:, 1::2] = (tensor[0] & 0xf0) >> 4 | (tensor[1] & 0xf0)
-
-        return qzeros.t().contiguous()
-
-    def reorder_scales_down(self,tensor):
-        tensor = tensor.contiguous()
-        return tensor
-    def reorder_qzeros_down(self,tensor):
-        tensor = tensor.view(dtype=torch.uint8)
-
-        # Reshape and permute
-        tensor = tensor.reshape(tensor.shape[0] // 2, 2, -1)
-        tensor = tensor.permute(1, 0, 2)
-
-        # Create output tensor
-        qzeros = torch.zeros((tensor.shape[1], tensor.shape[2] * 2), dtype=torch.uint8)
-
-        # Vectorized operations
-        qzeros[:, ::2] = (tensor[0] & 0x0f) | ((tensor[1] & 0x0f) << 4)
-        qzeros[:, 1::2] = (tensor[0] & 0xf0) >> 4 | (tensor[1] & 0xf0)
-
-        return qzeros.contiguous()
 
     def forward(self, x, output, cu_seqlen_prefill):
 
-        if (self.quantized and cu_seqlen_prefill is None):
+        if self.quantized and cu_seqlen_prefill is None:
             torch.ops.my_ops.a16_llama_mlp_forward(x,
                                                    self.up_qweight, self.up_qzeros, self.up_scales,
                                                    self.gate_qweight, self.gate_qzeros, self.gate_scales,
@@ -494,14 +399,19 @@ class SophLlamaMLP(nn.Module):
         return output
 
 class FlashLlamaLayer(nn.Module):
-    def __init__(self, layer_id, config, weights):
+    def __init__(self, index, prefix, config, weights, dequant_weights=None):
         super().__init__()
-        logger.info(f'Init model layers {layer_id}...')
-        prefix = f"model.layers.{layer_id}"
+        logger.info(f'Init model layers {index}...')
         self.self_attn = FlashLlamaAttention(
-            prefix=f"{prefix}.self_attn", config=config, weights=weights
+                index=index,
+                prefix=f"{prefix}.self_attn",
+                config=config,
+                weights=weights,
+                dequant_weights=dequant_weights
+            )
+        self.mlp = SophLlamaMLP(
+            prefix=f"{prefix}.mlp", config=config, weights=weights, index=index, dequant_weights=dequant_weights
         )
-        self.mlp_soph = SophLlamaMLP(prefix=f"{prefix}.mlp", config=config, weights=weights)
 
         self.input_layernorm_soph = SophLlamaRMSNorm(
             prefix=f"{prefix}.input_layernorm", weights=weights, eps=config.rms_norm_eps
@@ -525,6 +435,7 @@ class FlashLlamaLayer(nn.Module):
         slots,
         input_lengths,
         max_s,
+        adapter_data,
         mask,
         attn_buffer,
         mlp_buffer,
@@ -532,7 +443,7 @@ class FlashLlamaLayer(nn.Module):
     ):
         # logger.debug(f'Enter FlashLlamaLayer...')
         res = self.input_layernorm_soph(rms_buffer, hidden_states, residual)
-        # logger.debug(f'After input_layernorm_soph, <normed_hidden_states> shape: {normed_hidden_states.shape}')
+        # logger.debug(f'After input_layernorm_soph, <normed_hidden_states> shape: {rms_buffer.shape}')
 
         # Self Attention
         attn_output = self.self_attn(
@@ -545,6 +456,7 @@ class FlashLlamaLayer(nn.Module):
             slots,
             input_lengths,
             max_s,
+            adapter_data,
             mask,
             attn_buffer
         )
@@ -553,9 +465,9 @@ class FlashLlamaLayer(nn.Module):
         attn_res = self.post_attention_layernorm_soph(
             rms_buffer, attn_output, res
         )
-        # logger.debug(f'After post_attention_layernorm_soph, <normed_attn_res_output> shape: {normed_attn_res_output.shape}')
+        # logger.debug(f'After post_attention_layernorm_soph, <normed_attn_res_output> shape: {attn_res.shape}')
 
-        self.mlp_soph(rms_buffer, mlp_buffer, cu_seqlen_prefill)
+        self.mlp(rms_buffer, mlp_buffer, cu_seqlen_prefill)
         # logger.debug(f'After mlp_soph, <mlp_buffer> shape: {mlp_buffer.shape}')
 
         return mlp_buffer, attn_res
@@ -572,7 +484,7 @@ class SophTensorEmbedding(nn.Module):
 
 
 class FlashLlamaModel(torch.nn.Module):
-    def __init__(self, config, weights):
+    def __init__(self, prefix, config, weights, dequant_weights=None):
         super().__init__()
 
         process_group = weights.process_group
@@ -582,16 +494,54 @@ class FlashLlamaModel(torch.nn.Module):
             prefix="model.embed_tokens", weights=weights
         )
 
-        self.layers = nn.ModuleList(
+        self.layers = nn.ModuleList()
+        with no_fp8(weights):
+            self.layers.append(
+                FlashLlamaLayer(
+                    index=0,
+                    prefix=(
+                        "model.layers.0" if not prefix else "{prefix}.model.layers.0"
+                    ),
+                    config=config,
+                    weights=weights,
+                    dequant_weights=dequant_weights
+                )
+            )
+
+        self.layers.extend(
             [
                 FlashLlamaLayer(
-                    layer_id,
-                    config,
-                    weights,
+                    index=layer_id,
+                    prefix=(
+                        f"model.layers.{layer_id}"
+                        if not prefix
+                        else f"{prefix}.model.layers.{layer_id}"
+                    ),
+                    config=config,
+                    weights=weights,
+                    dequant_weights=dequant_weights
                 )
-                for layer_id in range(config.num_hidden_layers)
+                # Skip first and last layers
+                for layer_id in range(1, config.num_hidden_layers - 1)
             ]
         )
+
+        if config.num_hidden_layers > 1:
+            with no_fp8(weights):
+                last_layer_id = config.num_hidden_layers - 1
+                self.layers.append(
+                    FlashLlamaLayer(
+                        index=last_layer_id,
+                        prefix=(
+                            f"model.layers.{last_layer_id}"
+                            if not prefix
+                            else f"{prefix}.model.layers.{last_layer_id}"
+                        ),
+                        config=config,
+                        weights=weights,
+                        dequant_weights=dequant_weights
+                    )
+                )
         self.norm_soph = SophLlamaRMSNorm(prefix="model.norm", weights=weights, eps=config.rms_norm_eps)
 
         self.gradient_checkpointing = False
@@ -609,7 +559,7 @@ class FlashLlamaModel(torch.nn.Module):
 
     def forward(
         self,
-        input_ids: torch.Tensor,
+        inputs_embeds: torch.Tensor,
         position_ids: torch.Tensor,
         cu_seqlen_prefill: Optional[torch.Tensor],
         kv_cache: List[Tuple[torch.Tensor, torch.Tensor]],
@@ -617,13 +567,18 @@ class FlashLlamaModel(torch.nn.Module):
         slots: torch.Tensor,
         input_lengths: torch.Tensor,
         max_s: int,
+        true_max_s: int,
+        prefill_cache_indices: Optional[torch.Tensor],
+        adapter_data,
     ) -> torch.Tensor:
-        default_device = input_ids.device
-        default_dtype = self.embed_tokens.weight.dtype
+        # init some value may be used later
+        default_device = inputs_embeds.device
+        default_dtype = inputs_embeds.dtype
         residual = None
-        mlp_buffer = torch.empty((input_ids.shape[0], self.num_heads*self.head_size), dtype=default_dtype, device=default_device)
-        attn_buffer = torch.empty((input_ids.shape[0], self.num_heads, self.head_size), dtype=default_dtype, device=default_device)
-        rms_buffer = torch.empty_like(mlp_buffer)
+        mlp_buffer = torch.empty_like(inputs_embeds)
+        attn_buffer = inputs_embeds.new_empty((inputs_embeds.shape[0], self.num_heads, self.head_size))
+        rms_buffer = torch.empty_like(inputs_embeds)
+        hidden_states = inputs_embeds
 
         # Get rotary cos and sin for this forward
         # Avoid to index in each layer
@@ -637,10 +592,6 @@ class FlashLlamaModel(torch.nn.Module):
         mask = None
         if cu_seqlen_prefill is not None:
             mask = torch.triu(torch.full((max_s, max_s), float('-inf'), dtype=default_dtype), diagonal=1).to(default_device)
-
-        if input_ids.dtype == torch.int64:
-            input_ids = input_ids.type(torch.int32)
-        hidden_states = self.embed_tokens(input_ids)
 
         for i, layer in enumerate(self.layers):
             # logger.debug(f'Forwarding FlashLlamaLayer {i}...')
@@ -656,6 +607,7 @@ class FlashLlamaModel(torch.nn.Module):
                 slots,
                 input_lengths,
                 max_s,
+                adapter_data,
                 mask,
                 attn_buffer,
                 mlp_buffer,
@@ -668,15 +620,44 @@ class FlashLlamaModel(torch.nn.Module):
 
 
 class FlashLlamaForCausalLM(torch.nn.Module):
-    def __init__(self, config, weights):
+    def __init__(self, prefix: str, config, weights):
         super().__init__()
 
-        self.model = FlashLlamaModel(config, weights)
-        self.lm_head = TensorParallelHead.load(
-            config,
-            prefix="lm_head",
-            weights=weights,
-        )
+        dequant_weights = None
+        if config.quantize:
+            from text_generation_server.utils.quantization import get_loader
+            from text_generation_server.utils import (
+                weight_files,
+                Weights,
+            )
+            from text_generation_server.models.globals import (DEQUANT_ID)
+            dequant_weights_loader = get_loader(None, DEQUANT_ID, None)
+            dequant_files = weight_files(DEQUANT_ID, revision=None, extension=".safetensors")
+            dequant_weights = Weights(
+                dequant_files,
+                weights.device,
+                torch.float16,
+                process_group=weights.process_group,
+                aliases=weights.aliases,
+                weights_loader=dequant_weights_loader,
+            )
+
+        with no_fp8(weights):
+            self.embed_tokens = SophTensorEmbedding(
+                prefix="model.embed_tokens", weights=weights
+            )
+        self.model = FlashLlamaModel(prefix, config, weights, dequant_weights)
+        if config.tie_word_embeddings:
+            suffix = "model.embed_tokens"
+        else:
+            suffix = "lm_head"
+
+        with no_fp8(weights):
+            self.lm_head = SpeculativeHead.load(
+                config,
+                prefix=suffix if not prefix else f"{prefix}.{suffix}",
+                weights=weights,
+            )
 
     def forward(
         self,
@@ -688,15 +669,16 @@ class FlashLlamaForCausalLM(torch.nn.Module):
         slots: torch.Tensor,
         input_lengths: torch.Tensor,
         max_s: int,
+        prefill_cache_indices: Optional[torch.Tensor] = None,
         lm_head_indices: Optional[torch.Tensor] = None,
-    ) -> torch.Tensor:
-
-        if soph_config.BACKBONE_CMD_FORBID:
-            torch_tpu.tpu.synchronize()
-            os.environ['FORBID_CMD_EXECUTE'] = '1'
-
+        adapter_data: Optional[torch.Tensor] = None,
+    ) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
+        if input_ids.dtype != torch.int32:
+            input_ids = input_ids.to(torch.int32)
+        input_lengths = input_lengths.input_lengths if isinstance(input_lengths, Seqlen) else input_lengths
+        inputs_embeds = self.embed_tokens(input_ids)
         hidden_states = self.model(
-            input_ids,
+            inputs_embeds,
             position_ids,
             cu_seqlen_prefill,
             kv_cache,
@@ -704,13 +686,11 @@ class FlashLlamaForCausalLM(torch.nn.Module):
             slots,
             input_lengths,
             max_s,
+            true_max_s=max_s,
+            prefill_cache_indices=prefill_cache_indices,
+            adapter_data=adapter_data,
         )
-
         if lm_head_indices is not None:
             hidden_states = hidden_states[lm_head_indices]
-        logits = self.lm_head(hidden_states)
-
-        if soph_config.BACKBONE_CMD_FORBID:
-            torch_tpu.tpu.synchronize()
-            os.environ['FORBID_CMD_EXECUTE'] = '0'
-        return logits, None
+        logits, speculative_logits = self.lm_head(hidden_states)
+        return logits, speculative_logits
