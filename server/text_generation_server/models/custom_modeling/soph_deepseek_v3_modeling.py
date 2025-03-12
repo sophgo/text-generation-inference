@@ -347,6 +347,8 @@ class DeepseekV3Attention(torch.nn.Module):
         mask,
         attention_output,
     ):
+        torch_tpu.tpu.flush()
+
         if self.q_lora_rank is None:
             query = self.q_proj(hidden_states)
         else:
@@ -428,6 +430,7 @@ class DeepseekV3Attention(torch.nn.Module):
         out = self.o_proj(attention_output[1][..., : self.value_head_size].contiguous().view(-1, self.num_heads * self.value_head_size))
         # logger.info("***********after llama o_proj****************")
         # logger.info(f"out:{out.to('cpu')}")
+        torch_tpu.tpu.flush()
         return out
 
 
@@ -450,7 +453,7 @@ class DeepseekV3MLP(nn.Module):
         # torch.ops.my_ops.deepseek_mlp_forward(x, self.gate_weight, self.up_weight, self.down_weight,
         #                                         self.gate_scales, self.up_scales, self.down_scales,
         #                                         None, None, None, output, blocksize, False)
-        torch.ops.my_ops.deepseek_mlp_forward(x, self.gate_weight, self.up_weight, self.down_weight,
+        torch.ops.my_ops.mlp_w8a16_dq_forward(x, self.gate_weight, self.up_weight, self.down_weight,
                                                 self.gate_scales, self.up_scales, self.down_scales,
                                                 output, blocksize)
         # logger.info("***********after deepseek mlp****************")
