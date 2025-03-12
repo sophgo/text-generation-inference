@@ -79,7 +79,22 @@ def apply_order(
 
     return imatrix
 
-
+def convert_awq_to_gptq(matrix, is_qzeros=False):
+    # AWQ uses column packing
+    imatrix = unpack(matrix, direction="column")
+    # Reverse the order of the imatrix tensor
+    imatrix = apply_order(imatrix, direction="column", order=REVERSE_AWQ_PACK_ORDER)
+    if is_qzeros:
+        # Subtract 1 from the imatrix tensor (GPTQ adds 1 to the zeros)
+        imatrix = imatrix - 1
+    # exllama uses row packing for weights and column packing for zeros
+    direction = "column" if is_qzeros else "row"
+    qmatrix = pack(imatrix, direction=direction)
+    return qmatrix
+def fast_awq_to_gptq_qweight(qweight):
+    return convert_awq_to_gptq(qweight, is_qzeros=False)
+def fast_awq_to_gptq_qzeros(qzeros):
+    return convert_awq_to_gptq(qzeros, is_qzeros=True)
 def fast_awq_to_gptq(qweight, qzeros):
     # awq uses column packing for both weights and zeros
     izeros = unpack(qzeros, direction="column")

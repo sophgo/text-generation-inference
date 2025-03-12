@@ -39,7 +39,19 @@ class GPTQWeight(Weight):
         return self.qweight.device
 
     def get_linear(self, bias: torch.Tensor):
-        if self.use_awq_kernel:
+        if SYSTEM == "sophtpu":
+            from text_generation_server.layers.gptq.quant_linear import SophQuantLinear
+
+            return SophQuantLinear(
+                self.qweight,
+                self.qzeros,
+                self.scales,
+                self.g_idx,
+                bias,
+                self.bits,
+                self.groupsize,
+            )
+        elif self.use_awq_kernel:
             if SYSTEM == "rocm":
                 raise NotImplementedError(
                     "AWQ GEMM kernel can't be used on ROCm systems, please use `--quantize gptq` instead "
@@ -69,18 +81,6 @@ class GPTQWeight(Weight):
                 )
 
             return ExllamaQuantLinear(self, bias)
-        elif SYSTEM == "sophtpu":
-            from text_generation_server.layers.gptq.quant_linear import SophQuantLinear
-
-            return SophQuantLinear(
-                self.qweight,
-                self.qzeros,
-                self.scales,
-                self.g_idx,
-                bias,
-                self.bits,
-                self.groupsize,
-            )
         else:
             from text_generation_server.layers.gptq.quant_linear import QuantLinear
 

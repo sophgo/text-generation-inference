@@ -1,9 +1,13 @@
 import torch
 import torch.nn.functional as F
-
+import re
 from loguru import logger
 import concurrent.futures
-
+# imported for reordering awq quanted weights and zeros
+from text_generation_server.layers.awq.conversion_utils import (
+    fast_awq_to_gptq_qweight,
+    fast_awq_to_gptq_qzeros,
+)
 
 def cpu_rmsnorm(hidden_states, weight, variance_epsilon):
     # origin cpu
@@ -204,9 +208,14 @@ def reorder_mlp_qzeros_down(tensor):
 
     return qzeros
 
-def gptq_reorder_kernel(out_tensors: list, dtype, name, file, groupsize):
-    import re
+def common_reorder_kernel(out_tensors: list, dtype, name, file, groupsize, quant_type=None):
     tensor = file.get_tensor(name)
+    # If AWQ qweights and qzeros, need to convert to GPTQ format before reordering
+    if quant_type == 'awq':
+        if re.match('.*\.qweight$', name):
+            tensor = fast_awq_to_gptq_qweight(tensor)
+        elif re.match('.*\.qzeros$', name):
+            tensor = fast_awq_to_gptq_qzeros(tensor)
     if re.match('.*\.self_attn.*\.qweight$', name):
         tensor = reorder_mm_weight(tensor)
     elif re.match('.*\.self_attn.*\.scales$', name):
@@ -227,23 +236,21 @@ def gptq_reorder_kernel(out_tensors: list, dtype, name, file, groupsize):
         tensor = reorder_mlp_scales_up_gate(tensor, dtype)
     elif re.match('.*\.mlp\.down_proj\.scales$', name):
         tensor = reorder_mlp_scales_down(tensor, dtype)
-    if tensor.dtype not in (torch.uint8, torch.int32) and tensor.dtype!= dtype:
+    if tensor.dtype not in (torch.uint8, torch.int32) and tensor.dtype != dtype:
         tensor = tensor.to(dtype)
     out_tensors[name] = tensor
-
-def llama_w4a16_reorder(src_weight_file, dst_weight_file, groupsize, dtype):
+def llama_w4a16_reorder(src_weight_file, dst_weight_file, groupsize, dtype, quantize):
     from safetensors import safe_open
     from safetensors.torch import save_file
     new_tensors = {}
     with safe_open(src_weight_file, framework="pt", device="cpu") as f:
         with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
-            futures = [executor.submit(gptq_reorder_kernel, new_tensors, dtype, key, f, groupsize) for key in f.keys()]
+            futures = [executor.submit(common_reorder_kernel, new_tensors, dtype, key, f, groupsize, quantize) for key in f.keys()]
         for future in concurrent.futures.as_completed(futures):
             future.result()
     save_file(new_tensors, dst_weight_file)
 
 def gptq_dequant_kernel(out_tensors: list, bits, groupsize, dtype, name, file):
-    import re
     matched = re.match('(.*(self_attn|mlp)\..*_proj).qweight.*', name)
     if matched:
         prefix = matched.group(1)
@@ -261,7 +268,6 @@ def gptq_dequant_kernel(out_tensors: list, bits, groupsize, dtype, name, file):
 def llama_w4a16_dequant(src_weight_file, dst_weight_file, bits, groupsize, dtype):
     from safetensors import safe_open
     from safetensors.torch import save_file
-    import re
     new_tensors = {}
     with safe_open(src_weight_file, framework="pt", device="cpu") as f:
         with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
@@ -281,7 +287,7 @@ def weight_reorder(model_id, quantize, dtype):
     reorder_path = f"{model_id}-reorder"
     if not os.path.exists(reorder_path) and dist.RANK == 0:
         logger.warning(f"Start weight reorder process...")
-        if quantize == "gptq":
+        if quantize in ["gptq", 'awq']:
             copy_files(model_id, reorder_path, ".safetensors")
             for filename in os.listdir(model_id):
                 if filename.endswith(".safetensors"):
@@ -289,7 +295,8 @@ def weight_reorder(model_id, quantize, dtype):
                         os.path.join(model_id, filename),
                         os.path.join(reorder_path, filename),
                         quant_config.groupsize,
-                        dtype
+                        dtype,
+                        quantize,
                     )
         logger.warning(f"Weight reorder success.")
     return reorder_path
@@ -305,7 +312,7 @@ def weight_dequant(model_id, quantize, dtype):
     dequant_path = f"{model_id}-dequant"
     if not os.path.exists(dequant_path) and dist.RANK == 0:
         logger.warning(f"Start weight dequant process...")
-        if quantize == "gptq":
+        if quantize in ["gptq", 'awq']:
             copy_files(model_id, dequant_path, ".safetensors")
             for filename in os.listdir(model_id):
                 if filename.endswith(".safetensors"):

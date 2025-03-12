@@ -14,15 +14,15 @@ parser.add_argument(
     type=str,
     required=True,
     choices=["llama2-70b", "llama2-7b", "llama3-70b", "llama3.1-8b",
-             "qwen2-72b", "qwen2.5-32b", "qwen2.5-14b", "qwen2-7b",  "qwen2-57b-a14b", "deepseek_v2", "deepseek_v3"],
-    help="Model name to test (e.g., llama2-70b, llama2-7b, llama3-70b, llama3.1-8b, qwen2-72b, qwen2.5-32b, qwen2.5-14b, qwen2-7b, qwen2-57b-a14b, deepseek_v2, deepseek_v3)",
+             "qwen2-72b", "qwen2.5-32b", "qwen2.5-14b", "qwen2-7b",  "qwen2-57b-a14b", "qwq", "deepseek_v2", "deepseek_v3"],
+    help="Model name to test (e.g., llama2-70b, llama2-7b, llama3-70b, llama3.1-8b, qwen2-72b, qwen2.5-32b, qwen2.5-14b, qwen2-7b, qwen2-57b-a14b, deepseek_v2, deepseek_v3, qwq",
 )
 parser.add_argument(
     "--quantize",
     type=str,
     default=None,
-    choices=["gptq"],
-    help="Quantization method (e.g., gptq)",
+    choices=["gptq", "awq"],
+    help="Quantization method (e.g., gptq, awq)",
 )
 parser.add_argument("--batch", type=int, default=1, help="Batch size for testing")
 parser.add_argument("--path", type=str, default="/data", help="Path to model dir")
@@ -91,15 +91,11 @@ def default_llama_model(model, quantize, path):
             "gptq": {"model_id": "Qwen2-72B-Instruct-GPTQ-Int4", "dtype": "float16"},
             "default": {"model_id": "Qwen2-72B-Instruct", "dtype": "bfloat16"}
         },
-        "qwen2.5-32b": {
-            "gptq": {"model_id": "Qwen2.5-32B-Instruct-GPTQ-Int4", "dtype": "float16"},
-            "default": {"model_id": "Qwen2.5-32B-Instruct", "dtype": "bfloat16"}
+        "qwq": {
+            "awq": {"model_id": "QwQ-32B-AWQ","dtype": "float16"},
+            "default": {"model_id": "QwQ-32B", "dtype": "bfloat16"}
         },
-        "qwen2.5-14b": {
-            "gptq": {"model_id": "Qwen2.5-14B-Instruct-GPTQ-Int4", "dtype": "float16"},
-            "default": {"model_id": "Qwen2.5-14B-Instruct", "dtype": "bfloat16"}
-        },
-        "qwen2-7b": {
+        "qwen7b": {
             "gptq": {"model_id": "Qwen2-7B-Instruct-GPTQ-Int4", "dtype": "float16"},
             "default": {"model_id": "Qwen2-7B", "dtype": "bfloat16"}
         },
@@ -157,31 +153,30 @@ def default_pb_stop_parameters(max_new_tokens=100):
     )
 
 def qwen_chat_wrapper(question):
-    res = f"<|im_start|>system\nYou are a helpful assistant.<|im_end|>\n<|im_start|>user\n{question}<|im_end|>\n<|im_start|>assistant\n"
-    return res
+    return f"<|im_start|>system\nYou are a helpful assistant.<|im_end|>\n<|im_start|>user\n{question}<|im_end|>\n<|im_start|>assistant\n"
 
 def llama_chat_wrapper(question):
-    res = f"<s>[INST] <<SYS>>\nYou are a helpful assistant.\n<</SYS>>\n\n{question}[/INST]"
-    return res
+    return f"<s>[INST] <<SYS>>\nYou are a helpful assistant.\n<</SYS>>\n\n{question}[/INST]"
 
 def deepseek_chat_wrapper(question):
     res = f"<｜begin▁of▁sentence｜><｜User｜>{question}<｜Assistant｜>"
     return res
 
-CHAT_WRAPPER = {"llama2-70b": llama_chat_wrapper, "llama2-7b": llama_chat_wrapper,
-                "llama3-70b": llama_chat_wrapper, "llama3.1-8b": llama_chat_wrapper,
-                "qwen2-72b": qwen_chat_wrapper, "qwen2.5-32b": qwen_chat_wrapper,
-                "qwen2.5-14b": qwen_chat_wrapper, "qwen2-7b": qwen_chat_wrapper,
-                "qwen2-57b-a14b": qwen_chat_wrapper,
-                "deepseek_v2": deepseek_chat_wrapper, "deepseek_v3": deepseek_chat_wrapper
-                }
-CHAT_WRAPPER_TOKEN_NUM = {"llama2-70b": 27, "llama2-7b": 27,
-                          "llama3-70b": 27, "llama3.1-8b": 27,
-                          "qwen2-72b": 19, "qwen2.5-32b":19,
-                          "qwen2.5-14b": 19, "qwen2-7b":19,
-                          "qwen2-57b-a14b":19,
-                          "deepseek_v2":9, "deepseek_v3":9
-                          }
+# group model by model structure
+llama_models = ["llama2-7b", "llama3.1-8b"]
+qwen_models = ["qwen2.5-32b", "qwen2.5-14b", "qwen2-7b", "qwen2-57b-a14b", "qwq"]
+deepseek_models = ["deepseek_v2", "deepseek_v3"]
+# decide the chat wrapper by model type
+CHAT_WRAPPER = {model: llama_chat_wrapper for model in llama_models}
+CHAT_WRAPPER.update({model: qwen_chat_wrapper for model in qwen_models})
+CHAT_WRAPPER.update({model: deepseek_chat_wrapper for model in deepseek_models})
+
+llama_wrapper_token = 27
+qwen_wrapper_token = 19
+deepseek_wrapper_token = 9
+CHAT_WRAPPER_TOKEN_NUM = {model: llama_wrapper_token for model in llama_models}
+CHAT_WRAPPER_TOKEN_NUM.update({model: qwen_wrapper_token for model in qwen_models})
+CHAT_WRAPPER_TOKEN_NUM.update({model: deepseek_wrapper_token for model in deepseek_models})
 
 
 def defatult_multi_batch_pb(num_request, mode="chat"):
@@ -243,6 +238,7 @@ def test_whole_model(batches=1, model_id="llama", model_path='/data', quantize=N
             time.sleep(2)
             if not decode_only and enable_profile:
                 torch.ops.my_ops.enable_profile(max_record_num, book_keeping)
+        # logger.info(f"---------Iteration: {it}; TP2, CONTEXT_LEN={CONTEXT_LEN_list[it]}; DECODE_TOKEN_LEN={DECODE_TOKEN_LEN_list[it]}; Batch = {BATCH_list[it]}; {model_id}--------")
         cache_manager = model.init_kv_cache(
             num_blocks,
             model.num_layers,
