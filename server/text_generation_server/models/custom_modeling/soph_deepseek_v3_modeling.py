@@ -542,69 +542,46 @@ class DeepseekV3MoE(nn.Module):
             )
 
         seq_len, h = x.shape
-        if self.topk_method == "noaux_tc":
-            scores_for_choice = scores.view(seq_len, -1) # + self.e_score_correction_bias.unsqueeze(0) bias is all zero so ignore it
-            group_scores = (
-                scores_for_choice.view(seq_len, self.n_group, -1).topk(2, dim=-1)[0].sum(dim = -1)
-            )  # [n, n_group]
-            group_idx = torch.topk(
-                group_scores, k=self.topk_group, dim=-1, sorted=False
-            )[
-                1
-            ]  # [n, top_k_group]
-            group_mask = torch.zeros_like(group_scores)  # [n, n_group]
-            group_mask.scatter_(1, group_idx, 1)  # [n, n_group]
-            score_mask = (
-                group_mask.unsqueeze(-1)
-                .expand(
-                    seq_len, self.n_group, self.n_routed_experts // self.n_group
-                )
-                .reshape(seq_len, -1)
-            )  # [n, e]
-            tmp_scores = scores_for_choice.masked_fill(~score_mask.bool(), 0.0)  # [n, e]
-            _, selected_experts = torch.topk(
-                tmp_scores, k=self.top_k, dim=-1, sorted=False
-            )
-            routing_weights = scores.gather(1, selected_experts)
-        else:
-            raise NotImplementedError(
-                f"insupportable TopK function for MoE gating: {self.topk_method}"
-            )
+        routing_weights, selected_experts = torch.topk(
+            scores, k=self.top_k, dim=-1, sorted=False
+        )
 
         if self.norm_topk_prob:
             denominator = routing_weights.sum(dim=-1, keepdim=True) + 1e-20
             routing_weights *= (self.routed_scaling_factor / denominator)
-        expert_mask = torch.nn.functional.one_hot(selected_experts, num_classes=self.n_routed_experts).permute(2, 1, 0)
 
+        # gathered_experts_out_buf is of shape (seq x k x hs)
         routing_weights_tpu = routing_weights.to(default_device, default_dtype, non_blocking=True)
+        if seq_len == 1:
+            for i, exp_idx in enumerate(selected_experts[0]):
+                exp_idx = exp_idx.item()
+                expert_layer = self.experts[exp_idx]
+                current_states = x[:1]
+                current_hidden_states = expert_layer(current_states, gathered_experts_out_buf[0, i:i+1])
+        else:
+            expert_mask = torch.nn.functional.one_hot(selected_experts, num_classes=self.n_routed_experts).permute(2, 1, 0)
+            for expert_idx in range(self.n_routed_experts):
+                k_expert_idx, tok_idx = torch.where(expert_mask[expert_idx])
+                if expert_idx == 0:
+                    torch_tpu.tpu.synchronize()
+                if tok_idx.size(0):
+                    expert_layer = self.experts[expert_idx]
+                    tok_idx_numpy = tok_idx.numpy()
+                    k_expert_idx_numpy = k_expert_idx.numpy()
+                    num = tok_idx.shape[0]
+                    current_states = x[tok_idx_numpy] if np.any(tok_idx_numpy) else x[:1]
+                    current_hidden_states = expert_layer(current_states, out[0:num])
+                    for i, tok_i in enumerate(tok_idx_numpy):
+                        gathered_experts_out_buf[tok_i, k_expert_idx_numpy[i]] = current_hidden_states[i]
 
-        for expert_idx in range(self.n_routed_experts):
-            k_expert_idx, tok_idx = torch.where(expert_mask[expert_idx])
-            if expert_idx == 0:
-                torch_tpu.tpu.synchronize()
-            if tok_idx.size(0):
-                expert_layer = self.experts[expert_idx]
-                tok_idx_numpy = tok_idx.numpy()
-                k_expert_idx_numpy = k_expert_idx.numpy()
-
-                num = tok_idx.shape[0]
-                current_states = x[tok_idx_numpy] if np.any(tok_idx_numpy) else x[:1]
-                current_hidden_states = expert_layer(current_states, out[0:num])
-                for i, tok_i in enumerate(tok_idx_numpy):
-                    gathered_experts_out_buf[tok_i, :, k_expert_idx_numpy[i]] = current_hidden_states[i, :]
-
-        torch.bmm(gathered_experts_out_buf, routing_weights_tpu.unsqueeze(2), out=out.unsqueeze(2))
-
+        torch_tpu.tpu.synchronize()
+        torch.bmm(gathered_experts_out_buf.transpose(-2, -1), routing_weights_tpu.unsqueeze(2), out=out.unsqueeze(2))
         if shared_output is not None:
             out += shared_output
 
         # Reduce sum
-        import soph_config
-        if soph_config.SIMULATE_RANK_NUM > 1:
-            pass
-        else:
-            if self.process_group.size() > 1:
-                torch.distributed.all_reduce(out, group=self.process_group)
+        if self.process_group.size() > 1:
+            torch.distributed.all_reduce(out, group=self.process_group)
 
         return out
 
@@ -731,7 +708,7 @@ class DeepseekV3Model(torch.nn.Module):
                     weights,
                 )
                 for layer_id in range(config.num_hidden_layers)
-                # for layer_id in range(5)
+                #for layer_id in range(3, 5)
             ]
         )
         self.norm_soph = SophLlamaRMSNorm(prefix=f"{prefix}.norm", weights=weights, eps=config.rms_norm_eps)
@@ -778,8 +755,8 @@ class DeepseekV3Model(torch.nn.Module):
             self.mlp_buffer = torch.empty_like(hidden_states)
             self.gathered_experts_out_buf = torch.empty(
                 hidden_states.size(0),
-                hidden_states.size(1),
                 self.num_experts_per_tok,
+                hidden_states.size(1),
                 device=default_device, dtype=default_dtype)
             self.shared_expert_out_buf =torch.empty_like(hidden_states)
 
