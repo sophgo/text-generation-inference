@@ -621,9 +621,9 @@ class Qwen2moeModel(torch.nn.Module):
         )
         cos = cos.repeat(1, 1, 2).to(default_device)
         sin = sin.repeat(1, 1, 2).to(default_device)
-        mask = None
-        if cu_seqlen_prefill is not None:
-            mask = torch.triu(torch.full((max_s, max_s), float('-65504.0'), dtype=default_dtype), diagonal=1).to(default_device)
+        mask = None     # do not generate mask, cause llama_attention generate mask in kernel
+        # if cu_seqlen_prefill is not None:
+        #     mask = torch.triu(torch.full((max_s, max_s), float('-65504.0'), dtype=default_dtype), diagonal=1).to(default_device)
         for i, layer in enumerate(self.layers):
             os.environ['LAYER_IDX'] = str(i)
             hidden_states, residual = layer(
