@@ -276,10 +276,17 @@ class Weights:
             dtype = slice_.get_dtype()
             shape[dim] = block_size
             dtype_mapping = dict(
+                F32=torch.float32,
                 U8=torch.uint8,
                 BF16=torch.bfloat16,
-                F16=torch.float16)
-            return torch.empty(shape, dtype=self.dtype if to_dtype else dtype_mapping[dtype], device=self.device)
+                F16=torch.float16,
+                F8_E4M3=torch.float8_e4m3fn)
+
+            dtype = dtype_mapping[dtype]
+            if dtype not in (torch.float8_e4m3fn, torch.int8, torch.int16, torch.int32) and to_dtype:
+                dtype = self.dtype
+
+            return torch.empty(shape, dtype=dtype, device=self.device)
 
         start = rank * block_size
         stop = (rank + 1) * block_size

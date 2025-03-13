@@ -442,6 +442,11 @@ def weight_dequant(x: torch.Tensor, s: torch.Tensor, block_size: int = 128) -> t
     assert x.dim() == 2 and s.dim() == 2, 'Input tensors must have 2 dimensions'
 
     M, N = x.size()
+
+    random_large_tensors = os.getenv('RANDOM_WEIGHTS')
+    if random_large_tensors:
+        return torch.empty((M, N), dtype=torch.bfloat16, device=x.device)
+
     m, n = [(i + block_size - 1) // block_size for i in x.size()]
 
     pad = [0 for i in range(4)]
