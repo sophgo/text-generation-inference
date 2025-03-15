@@ -63,22 +63,8 @@ def rotate_half(x):
 
 # Copied from transformers.models.llama.modeling_llama.apply_rotary_pos_emb
 def apply_rotary_pos_emb(q, k, cos, sin):
-    # b, h, d = q.shape
-    # q = q.view(b, h, d // 2, 2).transpose(3, 2).reshape(b, h, d)
-
-    # b, h, d = k.shape
-    # k = k.view(b, h, d // 2, 2).transpose(3, 2).reshape(b, h, d)
-
-    # q_embed = (q * cos) + (rotate_half(q) * sin)
-    # k_embed = (k * cos) + (rotate_half(k) * sin)
-    qk = torch.cat([q, k], dim=0)
-    b, h, d = qk.shape
-    qk = qk.view(b, h, d // 2, 2).transpose(3, 2).reshape(b, h, d)
-    qk_embed = (qk * cos) + (rotate_half(qk) * sin)
-
-
-    q_embed = qk_embed[: b // 2].contiguous()
-    k_embed = qk_embed[b // 2 : ].contiguous()
+    q_embed = (q * cos) + (rotate_half(q) * sin)
+    k_embed = (k * cos) + (rotate_half(k) * sin)
     return q_embed, k_embed
 
 class Timer:
@@ -311,6 +297,12 @@ class DeepseekV3Attention(torch.nn.Module):
                 bias=config.attention_bias,
             )
 
+            # Deinterleave query PE AoT
+            w = self.q_b_proj.linear.weight.reshape(self.num_heads, self.head_size, -1)
+            w_pe = w[:, self.qk_nope_head_dim:, :].reshape(self.num_heads, self.qk_rope_head_dim // 2, 2, -1)
+            w[:, self.qk_nope_head_dim:, :] = w_pe.transpose(1, 2).reshape(
+                self.num_heads, self.qk_rope_head_dim, -1)
+
         self.kv_a_proj_with_mqa = get_linear(
             weight=weights.get_weights(f"{prefix}.kv_a_proj_with_mqa"),
             bias=(
@@ -322,6 +314,11 @@ class DeepseekV3Attention(torch.nn.Module):
         self.kv_a_proj_weight_nope, self.kv_a_proj_weight_pe = torch.split(
             self.kv_a_proj_with_mqa.weight, [self.kv_lora_rank, self.qk_rope_head_dim], dim=0)
 
+        # Deinterleave key PE AoT
+        self.kv_a_proj_weight_pe = self.kv_a_proj_weight_pe
+        self.kv_a_proj_weight_pe = self.kv_a_proj_weight_pe.reshape(
+            self.qk_rope_head_dim // 2, 2, -1).transpose(0, 1).reshape(
+            self.qk_rope_head_dim, -1)
         self.kv_a_proj_weight_pe = self.kv_a_proj_weight_pe.repeat(self.num_heads, 1)
 
         self.kv_scales = get_kv_scales(weights, f"{prefix}")
@@ -354,7 +351,6 @@ class DeepseekV3Attention(torch.nn.Module):
         self.quantized = config.quantize
 
         self.max_seq_len = 0
-        self.qk_head_dim = self.qk_nope_head_dim + self.qk_rope_head_dim
 
     def update_buffer(self, seqlen, device):
         if seqlen <= self.max_seq_len:
@@ -364,8 +360,8 @@ class DeepseekV3Attention(torch.nn.Module):
         opts = dict(device=device, dtype=torch.bfloat16)
         self.lquery = torch.empty(self.max_seq_len, self.q_lora_rank, **opts)
         self.normed_lquery = torch.empty(self.max_seq_len, self.q_lora_rank, **opts)
-        self.query = torch.empty(self.max_seq_len, self.num_heads * self.qk_head_dim, **opts)
-        self.key = torch.empty(self.max_seq_len, self.num_heads, self.qk_head_dim, **opts)
+        self.query = torch.empty(self.max_seq_len, self.num_heads * self.head_size, **opts)
+        self.key = torch.empty(self.max_seq_len, self.num_heads, self.head_size, **opts)
 
         self.lkv_nope = torch.empty(self.max_seq_len, self.kv_lora_rank, **opts)
         self.normed_lkv_nope = torch.empty(self.max_seq_len, self.kv_lora_rank, **opts)
@@ -374,7 +370,7 @@ class DeepseekV3Attention(torch.nn.Module):
 
         self.value = torch.empty(self.max_seq_len, self.num_heads * self.value_head_size, **opts)
         self.paded_value = torch.zeros(
-            self.max_seq_len, self.num_heads, self.qk_head_dim, device=device).to(**opts)
+            self.max_seq_len, self.num_heads, self.head_size, device=device).to(**opts)
 
     def forward(
         self,
@@ -415,32 +411,32 @@ class DeepseekV3Attention(torch.nn.Module):
 
         query = query.view(-1, self.num_heads, self.head_size)
 
-        _, query_pe = torch.split(
-            query, [self.qk_nope_head_dim, self.qk_rope_head_dim], dim=-1
-        )
-
         torch.matmul(hidden_states, self.kv_a_proj_weight_nope.T, out=lkv_nope)
         self.kv_a_layernorm(normed_lkv_nope, lkv_nope)
 
         torch.matmul(hidden_states, self.kv_a_proj_weight_pe.T, out=key_pe)
-        key_pe = key_pe.reshape(-1, self.num_heads, self.qk_rope_head_dim)
 
         torch.matmul(normed_lkv_nope, self.kv_b_proj_k_weight.T, out=key_nope)
         torch.matmul(normed_lkv_nope, self.kv_b_proj_v_weight.T, out=value)
 
         # RoPE in tgi
         #t = Timer('RoPE')
-        query_pe, key_pe = apply_rotary_pos_emb(query_pe, key_pe, cos, sin)
-        #t.end()
-
-        query[..., self.qk_nope_head_dim :] = query_pe
+        key_pe = key_pe.reshape(-1, self.num_heads, self.qk_rope_head_dim)
+        if seqlen > 1:
+            _, query_pe = torch.split(
+                query, [self.qk_nope_head_dim, self.qk_rope_head_dim], dim=-1
+            )
+            query_pe, key_pe = apply_rotary_pos_emb(query_pe, key_pe, cos, sin)
+            query[..., self.qk_nope_head_dim :] = query_pe
 
         key[..., : self.qk_nope_head_dim] = key_nope.reshape(-1, self.num_heads, self.qk_nope_head_dim)
         key[..., self.qk_nope_head_dim :] = key_pe
+        paded_value[..., :self.value_head_size] = value.reshape(-1, self.num_heads, self.value_head_size)
+
+        #t.end()
 
         # We need to pad the heads because Flash Attention does not support
         # qk and v with different head sizes.
-        paded_value[..., :self.value_head_size] = value.reshape(-1, self.num_heads, self.value_head_size)
 
         block_size = kv_cache.value.shape[1]
         if cu_seqlen_prefill is not None:
@@ -454,9 +450,9 @@ class DeepseekV3Attention(torch.nn.Module):
             # decode
             save_slots = slots.unsqueeze(1)
             fetch_slots = block_tables
-            torch.ops.my_ops.llama_attention(attention_output[1], query, key, paded_value, kv_cache.key, kv_cache.value,
-                                             None, None, input_lengths, save_slots, fetch_slots, mask,
-                                             block_tables.size(1), max_s, block_size, self.softmax_scale, 3)
+            torch.ops.my_ops.paged_attention(attention_output[1], query, key, paded_value, kv_cache.key, kv_cache.value,
+                                             cos, sin, input_lengths, save_slots, fetch_slots, mask,
+                                             self.qk_rope_head_dim, block_tables.size(1), max_s, block_size, self.softmax_scale, 3)
 
         attention_output[2].copy_(attention_output[1][..., : self.value_head_size])
         torch.matmul(
@@ -722,10 +718,6 @@ class DeepseekV3Layer(nn.Module):
             default_dtype)
         #t.end()
 
-        # logger.info("******************after mlp***************************")
-        # logger.info(f"mlp_output:{mlp_output.to('cpu')}")
-        # import pdb
-        # pdb.set_trace()
         return mlp_output, attn_res
 
 class SophTensorEmbedding(nn.Module):
@@ -812,14 +804,14 @@ class DeepseekV3Model(torch.nn.Module):
         mlp_buffer = self.mlp_buffer
         rms_buffer = self.rms_buffer
         attn_buffer = self.attn_buffer
-        
+
         # Get rotary cos and sin for this forward
         # Avoid to index in each layer
         cos, sin = self.rotary_emb.get_cos_sin(
             position_ids, max_s, default_dtype
         )
-        cos = cos.repeat(2, 1, 2).to(default_device)
-        sin = sin.repeat(2, 1, 2).to(default_device)
+        cos = cos.repeat(1, 1, 2).to(default_device)
+        sin = sin.repeat(1, 1, 2).to(default_device)
 
          # mask
         mask = None
