@@ -455,7 +455,7 @@ class FlashCausalLMBatch(Batch):
             prompt_lengths, dtype=torch.int32, device=device
         )
 
-        slots = torch.tensor(slots, dtype=torch.int64, device=device)
+        slots = torch.tensor(slots, device=device, dtype=torch.int64 if device.type != 'tpu' else torch.int32)
         cu_slots = torch.tensor(cu_slots, dtype=torch.int64)
 
         return cls(
@@ -535,7 +535,7 @@ class FlashCausalLMBatch(Batch):
             )
 
         # Create on CPU to only move to GPU once instead of at every copy
-        slot_indices = torch.empty(len(request_ids), dtype=torch.int64)
+        slot_indices = torch.empty(len(request_ids), dtype=torch.int64 if device.type != 'tpu' else torch.int32)
         max_input_length = 0
         max_current_length = 0
 
@@ -993,19 +993,15 @@ class FlashCausalLMBatch(Batch):
             self.input_ids = torch.tensor(input_ids, dtype=torch.int64, device=device)
 
         self.input_lengths_tensor = torch.tensor(
-            self.input_lengths, dtype=torch.int32, device=device
+            self.input_lengths, dtype=torch.int32, device=device if device.type != 'tpu' else 'cpu'
         )
-        cu_seqlen_prefill = self.input_lengths_tensor.new_zeros(len(self) + 1)
-        #***********************************
-        # torch.cumsum(self.input_lengths_tensor, out=cu_seqlen_prefill[1:], dim=0)
-        #***********************************
-        cu_seqlen_prefill = cu_seqlen_prefill.to('cpu')
-        torch.cumsum(self.input_lengths_tensor.to('cpu'), out=cu_seqlen_prefill[1:], dim=0)
-        cu_seqlen_prefill = cu_seqlen_prefill.to('cpu')
-        #***********************************
+        cu_seqlen_prefill = self.input_lengths_tensor.new_zeros(len(self) + 1, dtype=torch.int32,
+                                                                device=device if device.type != 'tpu' else 'cpu')
+        # cu_seqlen_prefill = cu_seqlen_prefill.to('cpu')
+        torch.cumsum(self.input_lengths_tensor, out=cu_seqlen_prefill[1:], dim=0)
         self.cu_seqlen_prefill = cu_seqlen_prefill.to(device)
         self.cache_lengths_tensor = torch.tensor(
-            self.cache_lengths, dtype=torch.int32, device=device
+            self.cache_lengths, dtype=torch.int32, device=device if device.type != 'tpu' else 'cpu'
         )
 
         # If the device supports Triton, we can use a fused kernel
@@ -1081,7 +1077,7 @@ class FlashCausalLMBatch(Batch):
                 request_slot_indices = torch.arange(
                     cache_length + cumulative_slot_tokens,
                     cache_length + cumulative_slot_tokens + input_length,
-                    dtype=torch.int64,
+                    dtype=torch.int64 if device.type != 'tpu' else torch.int32,
                 )
 
                 slot_indices.append(request_slot_indices)
@@ -1216,11 +1212,7 @@ class FlashCausalLMBatch(Batch):
             )
             adapter_segments, adapter_segment_indices = find_segments(adapter_indices)
         else:
-            #*****************************
-            # adapter_indices = torch.zeros_like(self.input_ids)
-            #*****************************
             adapter_indices = torch.zeros(self.input_ids.shape[0])
-            #*****************************
             adapter_segments = [0, len(adapter_indices)]
             adapter_segment_indices = [len(adapter_indices) - 1]
 
@@ -1315,6 +1307,8 @@ class FlashCausalLM(Model):
         config = config_class.from_pretrained(
             model_id, revision=revision, trust_remote_code=trust_remote_code
         )
+        if soph_config.DEBUG_MODE:
+            config.num_hidden_layers = soph_config.DEBUG_HIDDEN_LAYERS
         config.quantize = quantize
         config.speculator = speculator
 
@@ -1898,6 +1892,7 @@ class FlashCausalLM(Model):
             slots = batch.slots[batch.slot_indices]
             input_lengths = batch.input_lengths_tensor
             cache_lengths_tensor = batch.cache_lengths_tensor
+            all_input_lengths = batch.input_lengths_tensor + batch.cache_lengths_tensor
             max_s = batch.max_current_length
             lm_head_indices = batch.prefill_head_indices
 
@@ -1934,6 +1929,7 @@ class FlashCausalLM(Model):
                 seqlen = Seqlen(
                     input_lengths=input_lengths,
                     cache_lengths=cache_lengths_tensor,
+                    all_input_lengths=all_input_lengths,
                     cu_seqlen_q=cu_seqlen_prefill,
                     max_q=batch.max_input_length,
                     max_k=batch.max_current_length,
@@ -2134,16 +2130,9 @@ class FlashCausalLM(Model):
             indices = batch.cu_seqlen_prefill[1:] - 1
             batch.position_ids = batch.position_ids[indices]
             batch.slot_indices = batch.slot_indices[indices]
-             #**************************************
-            # batch.adapter_meta.adapter_indices = batch.adapter_meta.adapter_indices[
-            #     indices
-            # ]
-            #****************************************
-            batch.adapter_meta.adapter_indices = batch.adapter_meta.adapter_indices.to(indices.device)
             batch.adapter_meta.adapter_indices = batch.adapter_meta.adapter_indices[
-                indices
+                indices.to('cpu')
             ]
-            #***************************************
         # Zipped iterator
         iterator = zip(
             batch.requests,
@@ -2161,14 +2150,9 @@ class FlashCausalLM(Model):
         # It is faster if we delay this sync for the maximum amount of time
         # For each member of the batch
         # Cumulative length
-        cu_accepted_ids = accepted_ids.new_zeros(accepted_ids.shape[0] + 1)
-        #********************************************
-        # torch.cumsum(accepted_ids, dim=0, out=cu_accepted_ids[1:])
-        #********************************************
-        cu_accepted_ids = cu_accepted_ids.to('cpu')
+        cu_accepted_ids = accepted_ids.new_zeros(accepted_ids.shape[0] + 1, device='cpu')
         torch.cumsum(accepted_ids.to('cpu'), dim=0, out=cu_accepted_ids[1:])
         cu_accepted_ids = cu_accepted_ids.to(accepted_ids.device)
-        #********************************************
         if current_prefilling_mask[0]:
             cumulative_length = 0
             for i, (
@@ -2213,7 +2197,7 @@ class FlashCausalLM(Model):
             torch.ops.my_ops.tgi_input_ids_update_decode_phase(
                         batch.all_input_ids_tensor,
                         next_input_ids,
-                        batch.input_lengths,
+                        [cache + input for cache, input in zip(batch.cache_lengths, batch.input_lengths)],
                         1)
         # If the device support triton, we can use a fused kernel
         if has_triton():
@@ -2244,6 +2228,9 @@ class FlashCausalLM(Model):
             batch.slot_indices = batch.slot_indices.to(accepted_ids.dtype)
             #********************
             batch.slot_indices += accepted_ids
+            accepted_ids = accepted_ids.cpu()
+            batch.cache_lengths_tensor += batch.input_lengths_tensor + accepted_ids - 1
+            batch.input_lengths_tensor = torch.ones_like(batch.input_lengths_tensor)
         
         if prefill and prefill_logprobs:
             # Get prefill logprobs
@@ -2272,7 +2259,7 @@ class FlashCausalLM(Model):
         # accepted_ids = accepted_ids.cpu()
         #t2 = time.time_ns()
         #print(f"t2 - t1 = {(t2 - t1)/1e6} ms")
-        batch.input_lengths_tensor += accepted_ids
+        # batch.input_lengths_tensor += accepted_ids
         next_token_ids = next_input_ids.tolist()
         accepted_ids = accepted_ids.tolist()
 

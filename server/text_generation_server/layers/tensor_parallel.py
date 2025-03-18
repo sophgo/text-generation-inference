@@ -118,7 +118,7 @@ class TensorParallelHead(SuperLayer):
                     world_out, gather_input, group=self.process_group
                 )
 
-            if input.shape[0] == 1:
+            if input.shape[0] == 1 or SYSTEM == 'sophtpu':
                 return world_out
             return world_out.T
 

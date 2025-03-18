@@ -732,11 +732,7 @@ class FlashLlamaForCausalLM(torch.nn.Module):
         lm_head_indices: Optional[torch.Tensor] = None,
         adapter_data: Optional[torch.Tensor] = None,
     ) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
-        if input_ids.dtype != torch.int32:
-            input_ids = input_ids.to(torch.int32)
-        input_lengths = seqlen.input_lengths if isinstance(seqlen, Seqlen) else seqlen
-        # to cpu
-        input_lengths = input_lengths.to('cpu')
+        input_lengths = seqlen.all_input_lengths if isinstance(seqlen, Seqlen) else seqlen
 
         inputs_embeds = self.embed_tokens(input_ids)
         hidden_states = self.model(

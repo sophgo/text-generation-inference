@@ -24,6 +24,7 @@ if PREFIX_CACHING and ATTENTION not in {
     "flashinfer",
     "flashdecoding",
     "flashdecoding-ipex",
+    "paged",
 }:
     raise RuntimeError("Prefix caching is only supported with flashinfer")
 

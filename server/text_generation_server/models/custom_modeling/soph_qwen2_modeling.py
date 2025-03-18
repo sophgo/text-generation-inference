@@ -462,13 +462,7 @@ class Qwen2ForCausalLM(torch.nn.Module):
         lm_head_indices: Optional[torch.Tensor] = None,
         adapter_data: Optional[torch.Tensor] = None,
     ) -> torch.Tensor:
-        if input_ids.dtype != torch.int32:
-            input_ids = input_ids.to(torch.int32)
-        # input_lengths = input_lengths.input_lengths if isinstance(input_lengths, Seqlen) else input_lengths
-        input_lengths = seqlen.input_lengths if isinstance(seqlen, Seqlen) else seqlen
-        # to cpu
-        input_lengths = input_lengths.to('cpu')
-
+        input_lengths = seqlen.all_input_lengths if isinstance(seqlen, Seqlen) else seqlen
         true_max_s = max_s
         if prefill_cache_indices is not None:
             # Slots also need to be sliced as it has the same size as the whole kv tensor
