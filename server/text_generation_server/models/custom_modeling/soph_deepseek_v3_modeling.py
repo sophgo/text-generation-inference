@@ -60,7 +60,6 @@ def rotate_half(x):
     x2 = x[..., x.shape[-1] // 2 :]
     return torch.cat((-x2, x1), dim=-1)
 
-
 # Copied from transformers.models.llama.modeling_llama.apply_rotary_pos_emb
 def apply_rotary_pos_emb(q, k, cos, sin):
     q_embed = (q * cos) + (rotate_half(q) * sin)
@@ -527,15 +526,49 @@ class DeepseekV3MoE(nn.Module):
         # Gating
         self.gate = MoEGate(prefix=f"{prefix}.gate", config=config, weights=weights)
 
-        # routed experts
-        self.experts = nn.ModuleList([
-            DeepseekV3MLP(
-                prefix=f"{prefix}.experts.{idx}", 
-                config=config, 
-                weights=weights,
-            )
-            for idx in range(self.n_routed_experts)
-        ])
+        # Routed experts
+        gate_weights = []
+        gate_scales = []
+        up_weights = []
+        up_scales = []
+        down_weights = []
+        down_scales = []
+        for idx in range(self.n_routed_experts):
+            expert_prefix = f"{prefix}.experts.{idx}"
+
+            up_weight = weights.get_sharded(f"{expert_prefix}.up_proj.weight",dim = 0)
+            up_weights.append(up_weight)
+            up_scale = weights.get_sharded(f"{expert_prefix}.up_proj.weight_scale_inv",dim = 0)
+            up_scales.append(up_scale)
+
+            gate_weight = weights.get_sharded(f"{expert_prefix}.gate_proj.weight",dim = 0)
+            gate_weights.append(gate_weight)
+            gate_scale = weights.get_sharded(f"{expert_prefix}.gate_proj.weight_scale_inv",dim = 0)
+            gate_scales.append(gate_scale)
+
+            down_proj = weights.get_sharded(f"{expert_prefix}.down_proj.weight", dim=1)
+            down_proj_dtype = down_proj.dtype
+            down_weight = down_proj.view(torch.int8).transpose(0,1).contiguous().view(down_proj_dtype)
+            down_scale = weights.get_sharded(f"{expert_prefix}.down_proj.weight_scale_inv", dim=1).transpose(0,1).contiguous()
+            down_weights.append(down_weight)
+            down_scales.append(down_scale)
+
+        def concat(tensors):
+            origDtype = tensors[0].dtype
+            origShape = tensors[0].shape
+            acc = torch.empty(len(tensors), *origShape, dtype=origDtype, device=weights.device)
+            for idx, t in enumerate(tensors):
+                acc[idx] = t
+            tensors.clear()
+            return acc
+
+        self.gate_weights = concat(gate_weights)
+        self.gate_scales = concat(gate_scales)
+        self.up_weights = concat(up_weights)
+        self.up_scales = concat(up_scales)
+        self.down_weights = concat(down_weights)
+        self.down_scales = concat(down_scales)
+
         # shared experts
         if config.n_shared_experts is not None:
             self.shared_experts = DeepseekV3MLP(
@@ -556,7 +589,9 @@ class DeepseekV3MoE(nn.Module):
 
         opts = dict(device=device, dtype=torch.bfloat16)
         self.router_logits = torch.empty(self.max_seq_len, self.n_routed_experts, **opts)
-        self.routing_weights_tpu = torch.empty(self.max_seq_len, self.top_k, **opts)
+        self.routing_weights = torch.empty(self.max_seq_len, self.top_k, **opts)
+        self.selected_experts = torch.empty(self.max_seq_len, self.top_k, device=device, dtype=torch.int32)
+        self.denominator = torch.empty(self.max_seq_len, 1, **opts)
 
     def forward(
         self,
@@ -570,10 +605,39 @@ class DeepseekV3MoE(nn.Module):
         seq_len, h = x.shape
         self.update_buffer(seq_len, x.device)
         router_logits = self.router_logits[:seq_len]
-        routing_weights_tpu = self.routing_weights_tpu[:seq_len]
+        routing_weights = self.routing_weights[:seq_len]
+        selected_experts = self.selected_experts[:seq_len]
+        denominator = self.denominator[:seq_len]
 
         torch.matmul(x, self.gate.weight.T, out=router_logits)
-        router_logits = router_logits.to('cpu')
+
+        torch.topk(
+            router_logits, k=self.top_k, dim=-1, sorted=False,
+            out=(routing_weights, selected_experts))
+
+        # gathered_experts_out_buf is of shape (seq x k x hs)
+        output_sample = None
+        input_sample = None
+        selected_experts_middle = None
+        routing_weights_middle = None
+        num_select_experts = None
+
+        block_size = 128
+        num_experts = self.n_routed_experts
+        num_experts_per_tok = self.top_k
+        use_grouped_topk = True
+        num_expert_group = self.n_group
+        topk_group = self.topk_group
+        torch.ops.my_ops.fused_moe_fused_experts(gathered_experts_out_buf, x,
+                                                output_sample, input_sample,
+                                                self.gate_weights, self.up_weights, self.down_weights,
+                                                self.gate_scales, self.up_scales, self.down_scales,
+                                                selected_experts, routing_weights,
+                                                num_select_experts,
+                                                selected_experts_middle, routing_weights_middle,
+                                                block_size, num_experts, num_experts_per_tok,
+                                                use_grouped_topk, num_expert_group, topk_group,
+                                                None, None, None, False)
 
         if self.shared_experts is not None:
             shared_output = self.shared_experts(x, shared_expert_out_buf)
@@ -581,46 +645,18 @@ class DeepseekV3MoE(nn.Module):
             shared_output = None
 
         if self.scoring_func == "sigmoid":
-            scores = router_logits.sigmoid()
+            torch.sigmoid(routing_weights, out=routing_weights)
         else:
             raise NotImplementedError(
                 f"insupportable scoring function for MoE gating: {self.scoring_func}"
             )
 
-        routing_weights, selected_experts = torch.topk(
-            scores, k=self.top_k, dim=-1, sorted=False
-        )
-
         if self.norm_topk_prob:
-            denominator = routing_weights.sum(dim=-1, keepdim=True) + 1e-20
-            routing_weights *= (self.routed_scaling_factor / denominator)
+            torch.sum(routing_weights, dim=-1, keepdim=True, out=denominator) # + 1e-20
+            torch.mul(routing_weights, self.routed_scaling_factor, out=routing_weights)
+            torch.div(routing_weights, denominator, out=routing_weights)
 
-        # gathered_experts_out_buf is of shape (seq x k x hs)
-        routing_weights_tpu.copy_(routing_weights, non_blocking=True)
-        if seq_len == 1:
-            for i, exp_idx in enumerate(selected_experts[0]):
-                exp_idx = exp_idx.item()
-                expert_layer = self.experts[exp_idx]
-                current_states = x[:1]
-                current_hidden_states = expert_layer(current_states, gathered_experts_out_buf[0, i:i+1])
-        else:
-            expert_mask = torch.nn.functional.one_hot(selected_experts, num_classes=self.n_routed_experts).permute(2, 1, 0)
-            for expert_idx in range(self.n_routed_experts):
-                k_expert_idx, tok_idx = torch.where(expert_mask[expert_idx])
-                if expert_idx == 0:
-                    torch_tpu.tpu.synchronize()
-                if tok_idx.size(0):
-                    expert_layer = self.experts[expert_idx]
-                    tok_idx_numpy = tok_idx.numpy()
-                    k_expert_idx_numpy = k_expert_idx.numpy()
-                    num = tok_idx.shape[0]
-                    current_states = x[tok_idx_numpy] if np.any(tok_idx_numpy) else x[:1]
-                    current_hidden_states = expert_layer(current_states, out[0:num])
-                    for i, tok_i in enumerate(tok_idx_numpy):
-                        gathered_experts_out_buf[tok_i, k_expert_idx_numpy[i]] = current_hidden_states[i]
-
-        torch_tpu.tpu.synchronize()
-        torch.bmm(gathered_experts_out_buf.transpose(-2, -1), routing_weights_tpu.unsqueeze(2), out=out.unsqueeze(2))
+        torch.bmm(gathered_experts_out_buf.transpose(-2, -1), routing_weights.unsqueeze(2), out=out.unsqueeze(2))
         if shared_output is not None:
             out += shared_output
 
