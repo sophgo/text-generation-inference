@@ -95,7 +95,7 @@ def default_llama_model(model, quantize, path):
             "awq": {"model_id": "QwQ-32B-AWQ","dtype": "float16"},
             "default": {"model_id": "QwQ-32B", "dtype": "bfloat16"}
         },
-        "qwen7b": {
+        "qwen2-7b": {
             "gptq": {"model_id": "Qwen2-7B-Instruct-GPTQ-Int4", "dtype": "float16"},
             "default": {"model_id": "Qwen2-7B", "dtype": "bfloat16"}
         },

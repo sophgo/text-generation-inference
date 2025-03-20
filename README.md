@@ -1,25 +1,39 @@
-# 使用 SOPHON TPU 在 TGI 框架中 LLM 模型
+## 项目介绍
 
-本项目在[TGI v2.2.0版本](https://github.com/huggingface/text-generation-inference/releases/tag/v2.2.0)上支持 Llama2 使用 Sophon TPU SG2260进行推理。
+本项目基于 [TGI v3.1.0](https://github.com/huggingface/text-generation-inference/releases/tag/v3.1.0)，支持在 Sophon TPU SG2260 上运行 Llama, Qwen 等主流大语言模型。
 
-目前支持 Llama2 7B/70B，Qwen2 7B/72B，Llama3.1-8B，Llama3.1-70B，LLaVA模型推理
+### Release 地址
 
-## Release 地址
+TGI项目代码、docker镜像、主要模型权重/数据集等资源在 FTP 服务器上存放路径：
+`ftp://172.28.141.89/LLMs/text-generation-inference`
 
-ftp://172.28.141.89
+### TGI模型支持列表
 
-其中包含项目代码、docker镜像和数据集
+| 模型名称      | 权重类型    | 模型链接     |
+|---------------|-------------|------------|
+| Llama2-7B     | FP16        | [Llama2-7B](https://huggingface.co/meta-llama/Llama-2-7b-hf) |
+| Llama2-7B     | w4a16       | [Llama-2-7B-Chat-GPTQ](https://huggingface.co/TheBloke/Llama-2-7B-Chat-GPTQ) |
+| Llama3.1-8B   | w4a16       | [Llama3.1-8B](https://huggingface.co/meta-llama/Llama-3-1-8b) |
+| Llama3.1-70B  | FP16        | [Llama3.1-70B](https://huggingface.co/meta-llama/Llama-3-1-70b) |
+| Llama3.1-70B  | w4a16       | [Llama-3.1-70B-Instruct-int4-auto-gptq](https://huggingface.co/sofya-ai/Meta-Llama-3.1-70B-Instruct-int4-auto-gptq) |
+| Qwen2-7B      | w4a16       | [Qwen2-7B](https://huggingface.co/Qwen/Qwen2-7B-Instruct-GPTQ-Int4) |
+| Qwen2-57B-A14B  | BF16      | [Qwen2-57B-A14B-Instruct](https://huggingface.co/Qwen/Qwen2-57B-A14B-Instruct) |
+| Qwen2-72B     | w4a16       | [Qwen2-72B](https://huggingface.co/Qwen/Qwen2-72B) |
+| Qwen2.5-14B   | BF16        | [Qwen2.5-14B](https://huggingface.co/Qwen/Qwen2.5-14B-Instruct) |
+| QwQ-32B       | BF16        | [QwQ-32B](https://huggingface.co/Qwen/QwQ-32B) |
+| QwQ-32B       | w4a16       | [QwQ-32B-AWQ](https://huggingface.co/Qwen/QwQ-32B-AWQ) |
+| LLaVa-Next 7B | BF16        | [llava-v1.6-vicuna-7b](https://huggingface.co/liuhaotian/llava-v1.6-vicuna-7b) |
+| LLaVa-Next 13B| BF16        | [llava-v1.6-vicuna-13b-hf](https://huggingface.co/llava-hf/llava-v1.6-vicuna-13b-hf) |
 
-```shell
-ftp 172.28.141.89
-```
+**注释**：
+- `FP16` 和 `BF16` 均为16位浮点数格式，但具体编码方式不同。
+- `w4a16`: 表示权重为4位量化，激活值为16位量化。
 
+## 项目环境搭建
 
-## 准备项目环境
+### 准备模型权重
 
-### 数据集
-
-从ftp服务器上下载数据集后解压：
+从 FTP 服务器`/LLMs/text-generation-inference/datasets/llama-2-7b-chat-hf.tar.bz2`目录下载数据集后解压：
 
 ```shell
 tar -xjvf llama-2-7b-chat-hf.tar.bz2 llama-2-7b-chat-hf
@@ -27,30 +41,38 @@ tar -xjvf llama-2-7b-chat-hf.tar.bz2 llama-2-7b-chat-hf
 
 ### Docker环境
 
-#### 从 ftp 服务器下载docker镜像
-
-从ftp服务器上下载docker镜像文件后加载该镜像文件：
+从 FTP 服务器上`LLMs/text-generation-inference/daily_build/latest_release` 目录下拉取docker镜像并加载：
 
 ```shell
-bunzip2 -c docker-soph_tgi-\<TAG\>.tar.bz2 | docker load
+bunzip2 -c docker-soph_tgi-<TAG>.tar.bz2 | docker load
 ```
-
-#### 手动编译 docker 镜像
 
 如有需要可以手动编译docker镜像
 
 ```shell
-docker build -t soph_tgi:0.2-slim -f Dockerfile_sophon_slim .
+docker build -t soph_tgi:3.1.0-slim -f Dockerfile_sophon_slim .
 ```
 
-### Runtime环境
+### 驱动及Runtime环境
 
-SOPHGO官网或者FTP服务器下载tpuv7_runtime安装包，并根据其中《TPUV7-RUNTIME快速入门指南.pdf》在host进行安装
+驱动和运行时软件包在 FTP 服务器`ftp://172.28.141.89/sg2260/tpuv7-runtime/`对应目录的`PCIe/x86_6/`下，下载和安装即可。
 
+以  `1.1.3` 版本为例，下载的文件如下：
+```shell
+tpuv7-driver_1.1.3_amd64.deb
+tpuv7-runtime_1.1.3_amd64.deb
+tpuv7-runtime-dev_1.1.3_amd64.deb
+```
+对应安装命令：
+```shell
+dpkg -i tpuv7-driver_1.1.3_amd64.deb
+dpkg -i tpuv7-runtime_1.1.3_amd64.deb
+dpkg -i tpuv7-runtime-dev_1.1.3_amd64.deb
+```
+安装完成后，可执行`tpu-smi` 命令查看芯片状态。
 
-## 部署模型推理服务
+关于 TPUV7-RUNTIME 详细说明参见 FTP 服务器`/sg2260/tpuv7-runtime/daily_build/latest_release/Doc/` 目录下《TPUV7-RUNTIME快速入门指南.pdf》。
 
-如果运行单测或者性能测试，请参考《单测/性能测试》
 
 ### docker 启动模型推理服务
 
@@ -58,27 +80,51 @@ docker 启动模型推理服务，将`模型权重`、`运行时目录`和`devic
 
 #### Cmodel 推理
 
+
 ```shell
-docker run -td --restart always --name <CONTAINER_NAME> --shm-size 1g -p 8080:80 -v <DATA_PATH>:/data/llama-2-7b-chat-hf -v /opt/tpuv7:/opt/tpuv7 soph_tgi:0.2-slim --model-id /data/llama-2-7b-chat-hf
+docker run --privileged -td --restart always \
+  --name <CONTAINER_NAME> \
+  --shm-size 1g \
+  -p 8080:80 \
+  -v <DATA_PATH>:/data/llama-2-7b-chat-hf \
+  -v /opt/tpuv7:/opt/tpuv7 \
+  soph_tgi:3.1.0-slim \
+  --model-id /data/llama-2-7b-chat-hf
 ```
 
 说明：
-1. Cmodel模式下不需要映射device，但需要映射runtime目录
-3. `CMODEL_FAST_EXEC=1` 环境变量可以指定是否用oneDNN加速Cmodel推理
+1. Cmodel模式下无需映射device，但需要映射 Runtime 目录。
+2. `CMODEL_FAST_EXEC=1` 环境变量可以指定是否用oneDNN加速Cmodel推理。
 
 #### Device 推理
 
 ```shell
-docker run --privileged -td --restart always --name <CONTAINER_NAME> --shm-size 1g -p 8080:80 -v /dev/:/dev/  -v <DATA_PATH>:/data -v /opt/tpuv7:/opt/tpuv7 soph_tgi:0.2-slim --model-id /data/llama-2-7b-chat-hf --num-shard <SHARD_NUM>
+docker run --privileged -td --restart always \
+  --name <CONTAINER_NAME> \
+  --shm-size 1g \
+  -p 8080:80 \
+  -v /dev/:/dev/ \
+  -v <DATA_PATH>:/data \
+  -v /opt/tpuv7:/opt/tpuv7 \
+  soph_tgi:3.1.0-slim \
+  --model-id /data/llama-2-7b-chat-hf \
+  --num-shard <SHARD_NUM>
 ```
 
 说明：
 1. Device推理时需要将device和runtime目录映射到docker容器内。
-2. c2c topo默认顺序为`0,1,2,3,4,5,6,7`，若实际topo和默认topo不一致，需要在创建docker时添加CHIP_MAP环境变量，如-e CHIP_MAP=x,x,x,x
+2. c2c topo默认顺序为`0,1,2,3,4,5,6,7`，若实际topo和默认topo不一致，需要在创建docker时添加CHIP_MAP环境变量，如`-e CHIP_MAP=x,x,x,x`
 3. `SHARD_NUM` 表示使用并行推理的芯片数量，目前在llama2-7b上测试过单芯，在llama2-7b上测试过双芯
 
 
 docker容器创建后将自动启动TGI服务，在服务启动成功后可向服务器发送POST请求
+
+#### 日志
+TGI服务启动成功后会在`logs/sophlog_0.log`文件中记录推理过程的日志信息,可通过如下形式查看:
+
+```shell
+docker exec <CONTAINER_NAME> tail -f logs/sophlog_0.log
+```
 
 ## 发送推理请求
 
@@ -87,7 +133,10 @@ docker容器创建后将自动启动TGI服务，在服务启动成功后可向�
 按如下格式向前文中映射的端口发送POST请求：
 
 ```shell
-curl 127.0.0.1:8080/generate -X POST -d '{"inputs":"What is Deep Learning?","parameters":{"max_new_tokens":20}}' -H 'Content-Type: application/json'
+curl 127.0.0.1:8080/generate \
+  -X POST \
+  -d '{"inputs":"What is Deep Learning?","parameters":{"max_new_tokens":20}}' \
+  -H 'Content-Type: application/json'
 ```
 
 其中，可以设置最大生成token数量 `max_new_tokens`
@@ -118,68 +167,57 @@ curl localhost:8080/v1/chat/completions \
 ```
 
 
-## 日志
-
-TGI服务启动成功后会在`logs/sophlog_0.log`文件中记录推理过程的日志信息,可通过如下形式查看:
-
-```shell
-docker exec <CONTAINER_NAME> tail -f logs/sophlog_0.log
-```
-
-
 ## 单测/性能测试
 
-目前提供简单的python单测脚本测试模型推理性能，该模式需要交互模式进入docker容器后在容器内执行
+我们提供简单的python单测脚本测试模型推理性能，该模式需要以交互模式进入docker容器后在容器内执行。
+单测脚本将会给出两次`FTL`和`TPS`性能数据，第一次为`Warmup`，第二次为真实推理性能。
 
-单测脚本将会给出两次`FTL`和`TPS`性能数据，第一次为`Warmup`，第二次为真实推理性能
 
-### SC11板卡配置
+### 单测环境配置
 
-`BM1690`芯片中有一部分给多媒体的DDR内存可以用于`TPU`，需要修改板卡配置才可以运行`Llama2-70b/Qwen2-72b`模型
+1. 启动docker容器：
 
-驱动安装成功后在`/lib/firmware/tpuv7/`目录下会有`sc11_config.ini`和`sc11_config_chip2.ini`两个文件，修改如下字段：
+    ```shell
+    docker run --privileged -itd --restart always \
+              --name <CONTAINER_NAME> \
+              --shm-size 1g \
+              -p 8080:80 \
+              -v $(pwd):/workspace \
+              -v /dev/:/dev/ \
+              -v <DATA_PATH>:/data \
+              -v /opt/tpuv7:/opt/tpuv7 \
+              --entrypoint /bin/bash \
+              soph_tgi:3.1.0-slim
+    ```
 
+2. 进入docker容器，进入`/usr/src/server`目录并初始化环境：
+
+    ```shell
+    docker exec -it <CONTAINER_NAME> bash
+    cd /usr/src/server
+    source soph_envsetup.sh
+    ```
+
+### 编译并安装TGI框架
 ```shell
-share-mem-start=0x1e0000000
-share-mem-size=0x1e20000000
-```
-
-修改完成后重启机器
-
-### 启动docker容器
-
-```shell
-docker run --privileged -itd --name <CONTAINER_NAME> --shm-size 1g --entrypoint bash -v /dev/:/dev/ -v /opt/tpuv7/tpuv7-runtime_0.1.0/:/opt/tpuv7/tpuv7-current -v <DATA_PATH>:/data soph_tgi:0.2-slim
-```
-
-### 初始化环境
-
-```shell
-docker exec -it <CONTAINER_NAME> bash
-```
-
-```shell
-cd /usr/src/server
-```
-
-进入docker容器，进入`/usr/src/server`目录
-
-```shell
-source soph_envsetup.sh
+cd /workspace
+realpath ./text-generation-inference/server > /usr/local/lib/python3.10/dist-packages/text_generation_server.pth #将 TGI 软链到代码库位置，不再使用镜像中的 TGI 代码
+cd text-generation-inference/server
+make gen-server
 ```
 
 ### 测试Llama2-7b/Qwen2-7b模型推理性能
 
 #### 测试Llama2-7b推理性能
 
-```python
-CONTEXT_LEN=4096 DECODE_TOKEN_LEN=32 python3 tests/soph_test/test_whole_model.py --model llama2-7b --quantize gptq --batch 8
+```shell
+CONTEXT_LEN=4096 DECODE_TOKEN_LEN=32 python tests/soph_test/test_whole_model.py --model llama2-7b --quantize gptq --batch 8
 ```
 
 #### Qwen2-7b推理性能
 
-```python
-CONTEXT_LEN=4096 DECODE_TOKEN_LEN=32 python3 tests/soph_test/test_whole_model.py --model qwen2-7b--quantize gptq --batch 8
+```shell
+CONTEXT_LEN=4096 DECODE_TOKEN_LEN=32 python tests/soph_test/test_whole_model.py --model qwen2-7b --quantize gptq --batch 8
 ```
 
 > 可通过`CONTEXT_LEN`指定上下文长度，通过`DECODE_TOKEN_LEN`指定最大生成的token数量。
@@ -188,67 +226,83 @@ CONTEXT_LEN=4096 DECODE_TOKEN_LEN=32 python3 tests/soph_test/test_whole_model.py
 
 #### 测试Llama2-70b推理性能
 
-```python
+```shell
 CONTEXT_LEN=1024 DECODE_TOKEN_LEN=32 torchrun --nproc_per_node 2 --nnodes 1 tests/soph_test/test_whole_parallel.py --model llama2-70b --batch 16
 ```
 
 #### Qwen2-72b推理性能
 
-```python
+```shell
 CONTEXT_LEN=512 DECODE_TOKEN_LEN=32 torchrun --nproc_per_node 2 --nnodes 1 tests/soph_test/test_whole_parallel.py --model qwen2-72b --quantize gptq --batch 16
 ```
 
-> 可通过`CONTEXT_LEN`指定上下文长度，通过`DECODE_TOKEN_LEN`指定最大生成的token数量。
 
-### 测试[LLaVa-Next (1.6)] 模型推理性能
-#### 测试输入准备
-1. 准备模型权重
-下载模型权重并放置于docker内目录`/data/`下: [llava-v1.6-vicuna-7b](https://huggingface.co/liuhaotian/llava-v1.6-vicuna-7b)
-2. 准备输入图片
+### 测试多模态模型（LLaVa-Next）推理性能
 
 #### 通过单测脚本测试LLaVa-Next推理性能
 
 1. 测试单芯性能：
 
     快速测试：
-    ```python
+
+    ```shell
     python tests/soph_test/test_whole_llava.py
     ```
 
     如需指定运行芯片， 模型/输入路径，生成文本长度，测试batch数目等参数，可参考以下样例：
 
-    ```python
-    CHIP_MAP=1 python tests/soph_test/test_whole_llava.py --model /data/llava-v1.6-vicuna-7b/  --image /data/images/chicken_on_money.png --max_new_tokens 20 --batch 8
+    ```shell
+    CHIP_MAP=1 python tests/soph_test/test_whole_llava.py --model /data/llava-v1.6-vicuna-7b/  --max_new_tokens 20 --batch 8
     ```
-
+    如未通过`--image`指定本地输入图片，将使用默认测试图片。
 2. 测试单卡双芯上推理性能
-    ```python
-    CHIP_MAP=0,1 torchrun --nproc_per_node 2 --nnodes 1 test_whole_llava.py  --batch=4
+
+    ```shell
+    CHIP_MAP=0,1 torchrun --nproc_per_node 2 --nnodes 1 tests/soph_test/test_whole_llava.py  --batch=4
     ```
 
 #### 通过text-generation-launcher启动LLaVa-Next推理
 1. 启动推理服务器
     在TGI docker中启动推理服务器：
+
     ```shell
     text-generation-launcher --model-id /data/llava-v1.6-vicuna-7b/  --hostname 0.0.0.0 -p 80
     ```
+2. 发送推理请求
 
-2. 启动客户端
+    向前文中映射的端口发起服务请求。
 
-    在TGI docker的另一个终端或控制台中，启动客户端。
-
-    此服务需要**text-generation**库, 可以通过pip安装：` pip install text-generation`。然后运行：
+    以下示例需要**text-generation**库, 可以通过pip安装：`pip install text-generation`。然后运行：
 
 
-    ```python
+    ```shell
     cd /usr/src/server
-    python tests/soph_test/test_client_llava.py --url  http://0.0.0.0:80/ --image /data/images/chicken_on_money.png --text 'What is shown in this image?' --max_new_tokens 20
+    python tests/soph_test/test_client_llava.py --max_new_tokens 20
     ```
+
+### 性能测试注意事项
+
+1. 为测出最佳性能，需要关闭 Host CPU 变频。参考命令如下：
+
+    ```shell
+    echo performance | sudo tee /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor
+    cat /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor
+    ```
+2. 如需运行权重较大的模型如`Llama2-70b/Qwen2-72b`，可以修改板卡配置，将芯片中分配给多媒体使用的一部分 DDR 内存分配给TPU. 修改方式如下：
+
+    驱动安装成功后， 在`/lib/firmware/tpuv7/`目录下会有`sc11_config.ini`和`sc11_config_chip2.ini`两个文件，修改如下字段：
+
+    ```shell
+    share-mem-start=0x1e0000000
+    share-mem-size=0x1e20000000
+    ```
+    重新加载驱动即可使配置生效。
 
 ## 准确率测试
 目前支持在`MMLU`和`C-Eval`两个数据集上对TGI服务进行端到端准确率测试。
 
 如果使用该项目提供的准确性测试脚本，需要在host端安装一些python依赖包：
+
 ```shell
 pip install -r evaluation/requirements.txt
 ```
@@ -275,65 +329,132 @@ mv data.tar data/mmlu
 cd data/mmlu; tar xf data.tar
 ```
 
-### 启动TGI服务
-
-按照章节 [部署推理服务](#部署推理服务) 通过docker启动TGI推理服务，服务启动成功后可进行准确性测试。
-
 ### 准确率测试
 
-进入`evaluation`目录执行对应脚本可进行准确性测试，可以执行如下命令查看脚本参数：
+按照前文描述以交互模式TGI docker。进入`evaluation`目录执行对应脚本可进行准确性测试，可以执行如下命令查看脚本参数：
 
 ```shell
-python3 evaluation_xxx.py --help
+python evaluation_xxx.py --help
 ```
 
 以下是一些具体示例：
+
 ```shell
 python eval/evaluate_mmlu.py -d data/mmlu/data/ -s results/mmlu/ --ip 127.0.0.1 --port 8080
 python eval/evaluate_chat_mmlu.py -d data/mmlu/data/ -s results/mmlu_chat/ --ip 127.0.0.1 --port 8080
-python eval/evaluatet_ceval.py -d data/ceval/ -s results/ceval/ --ip 127.0.0.1 --port 8080
+python eval/evaluate_ceval.py -d data/ceval/ -s results/ceval/ --ip 127.0.0.1 --port 8080
 python eval/evaluate_chat_ceval.py -d data/ceval/ -s results/ceval_chat/ --ip 127.0.0.1 --port 8080
 
 ```
 
 Chat模式 VS Generation模式：
+
 - Generation模式只会生成一个token，即答案选项。
+
 - Chat模式会生成整个推理过程，包含答案选项。
 
-### TGI模型支持列表
 
-LLM model:
+## 开发者指南
 
-| Model         | Weight Type | TP | Batch | CONTEXT_LEN | DECODE_LEN | TPS    |
-|---------------|-------------|----|-------|-------------|------------|--------|
-| Llama2-7B     | fp16        | 1  | 16    | 4096        | 128        | 98.3   |
-| Llama2-7B     | w4a16       | 1  | 16    | 4096        | 128        | 113.2  |
-| Qwen2-7B      | w4a16       | 4  | 16    | 4096        | 128        | 1361.3 |
-| Qwen2-72B     | w4a16       | 8  | 16    | 4096        | 128        | 439.5  |
-| Llama3.1-8B   | w4a16       | 8  | 16    | 4096        | 128        | 1235.7 |
-| Llama3.1-70B  | fp16        | 8  | 8     | 4096        | 128        | 138.8  |
-| Llama3.1-70B  | w4a16       | 8  | 16    | 65536       | 128        | 82.6   |
+本章节介绍在TGI框架进行调试相关的特性和工具。
 
-多模态 model:
+### 常用环境变量介绍
 
-| Model         | Weight Type | TP | Batch | CONTEXT_LEN | DECODE_LEN | TPS    |
-|---------------|-------------|----|-------|-------------|------------|--------|
-| LLaVa-Next    | fp16        | 1  | 1     | 2974        | 20         | 25.9   |
-| LLaVa-Next    | fp16        | 1  | 8     | 2974        | 20         | 116.6  |
-| LLaVa-Next    | fp16        | 2  | 1     | 2974        | 20         | 37.8   |
-| LLaVa-Next    | fp16        | 2  | 8     | 2974        | 20         | 215.3  |
+| 环境变量名称          | 说明                                                    | 默认值            |
+|----------------------|---------------------------------------------------------|-------------------|
+| `DEVICE`             | 指定设备类型，`SOPHTPU`/`GPU`                            | `SOPHTPU`         |
+| `DISABLE_CACHE`      | 是否禁用指令缓存。`1` 禁用，`0` 启用。                     | `1` |
+| `DECODE_TOKEN_LEN`   | 解码时生成的最大 token 数量。                              | `10`              |
+| `CONTEXT_LEN`        | 上下文长度，包括输入长度和解码长度。                      | `6`               |
+| `KVCACHE_BLOCKS`     | 分配给KV 缓存的 block 数量。                             | -               |
+| `DEBUG_MODE`         | 是否启用调试模式，`ON` 启用，`OFF` 关闭。                 | `OFF`             |
+| `DEBUG_HIDDEN_LAYERS`| 调试模式下加载的模型层数。                                 | `3`               |
+| `TENSOR_DUMP`        | 是否导出中间结果。                                         | `OFF`             |
+| `ENABLE_PROFILE`     | 是否启用性能分析，`1` 启用，`0` 关闭。                      | `0`               |
+| `TPUTRAIN_CORE_NUM`  | 使用的 TPU 核数量。                                        | `8`               |
+| `CMODEL_FAST_EXEC`   | 是否使用 oneDNN 加速 cmodel。                              | `OFF`             |
+| `OMP_NUM_THREADS`    | omp线程数量                                                 |cpu thread |
+| `WORLD_SIZE`         | 总进程数，用于分布式训练。                                 | `1`               |
+| `OMPI_COMM_WORLD_RANK`| OpenMPI 提供的 rank ID（优先级高于 `RANK`）。              | -                 |
+| `OMPI_COMM_WORLD_SIZE`| OpenMPI 提供的总进程数（优先级高于 `WORLD_SIZE`）。        | -                 |
+| `RANK`               | 当前进程的 rank ID，用于分布式推理/训练。              | `0`               |
+| `CHIP_MAP`           | 芯片映射，用于指定使用的芯片 ID。                           | - |
 
-多模态模型中， CONTEXT_LEN 定义为图像特征转换为 token 序列后，与文本部分共同构成模型的输入上下文长度
 
-## Profile工具
+### 导出中间结果并查看
 
-发布地址：[bigTpuProfile · PyPI](https://pypi.org/project/bigTpuProfile/)
+如果开启了TENSOR_DUMP，每个module的输入输出结果将以\
+`<IDX>_<module.__class__.__name_>_input.pth`和\
+`<IDX>_<module.__class__.__name_>_output.pth`文件命名形式保存在`/workspace/dumped_tensor/`中，\
+可以通过`torch.load()`函数进行加载，其中`<IDX>`是每个module的唯一ID，与对应module的调用顺序相关。
 
-使用详情见发布页
+### 启动性能分析
 
-```bash
-# 安装
-pip install bigTpuProfile
-# 使用 bigTpuProfile -h 查看可用参数
-bigTpuProfile cdm_profile_data_devX-X/ result_out --arch BM1690  # 可视化结果存储于result_out
+#### 全流程性能分析
+1. 如需对模型推理全流程进行性能分析，`export ENABLE_PROFILE = 1`启用性能分析，单测脚本将会在warmup之后的推理过程进行性能分析。
+2. 运行单测，当前工作目录下会生成性能分析中间结果`cdm_profile_data_dev<DEV_ID>-<IDX>`，\
+其中`<DEV_ID>`是当前使用的设备ID，`<IDX>`是当前开启profile的ID。
+3. 使用[profile工具](#profile工具)进行进一步可视化及分析。
+
+#### 指定模块/算子性能分析
+1. 如需对特定算子或推理模块进行性能分析，在需要分析的算子或模块前后添加代码：
+
+    ```python
+    torch.ops.my_ops.enable_profile(max_record_num, mode)
+    # max_record_num = 1e6, mode = 0/1/2
+    # ...... ## 待分析代码块_IDX
+    torch.ops.my_ops.disable_profile()
+    ```
+2. 运行单测，如果在多个位置或代码块开启了profile记录, 可以根据调用顺序与生成目录`cdm_profile_data_dev<DEV_ID>-<IDX>`中的`<IDX>`对应。
+3. 使用[profile工具](#profile工具)进行进一步可视化及分析。
+
+### Profile工具
+
+1. 工具简介：
+
+    本工具用于分析模型推理过程中的性能瓶颈，包括算子执行时间、内存占用等。支持对全流程性能分析和指定模块/算子性能分析。
+
+2. 发布地址：[bigTpuProfile · PyPI](https://pypi.org/project/bigTpuProfile/)
+
+    使用详情见发布页。
+
+      ```shell
+      # 安装
+      pip install bigTpuProfile
+      # 使用 bigTpuProfile -h 查看可用参数
+      bigTpuProfile cdm_profile_data_devX-X/ result_out --arch BM1690
+      # 可视化结果存储于result_out
+      ```
+
+### GPU上运行TGI
+如需在GPU上运行(社区版)TGI, 请使用TGI官方docker镜像:
+
+```shell
+docker pull ghcr.io/huggingface/text-generation-inference:latest
 ```
+> 根据后续版本升级，请对应修改拉取镜像的版本号。
+
+1. 快速开始（运行docker内置TGI框架）
+
+    ```shell
+    docker run --gpus all --privileged -itd --restart always \
+      --name <CONTAINER_NAME> \
+      -v $(pwd):/workspace \
+      --shm-size 1g \
+      -p 8080:80 \
+      -v <MODEL_PATH>:/data \
+      --entrypoint /bin/bash \
+      ghcr.io/huggingface/text-generation-inference:latest
+    ```
+
+    上述TGI官方Docker镜像中已经安装好社区版版本TGI框架，如需修改源码进行调试或开发，需要重新编译对应TGI源码。
+
+2. 运行源码编译安装的TGI框架
+
+    ```shell
+    cd /workspace
+    realpath ./text-generation-inference/server > /usr/local/lib/python3.10/dist-packages/text_generation_server.pth
+    cd text-generation-inference/server
+    make gen-server
+    ```
+3. 按照前文步骤在TGI docker内启动推理服务。
