@@ -2297,7 +2297,7 @@ class FlashCausalLM(Model):
             # if prefill_logprobs_tensor.device.type == 'tpu':
             #     prefill_tokens_indices = prefill_tokens_indices.to(prefill_logprobs_tensor.device)
             prefill_logprobs = torch.gather(
-                prefill_logprobs_tensor, 1, prefill_tokens_indices.view(-1, 1).to(torch.int64)
+                prefill_logprobs_tensor, 1, prefill_tokens_indices.view(-1, 1).to(torch.int32)
             )
             # GPU <-> CPU sync
             prefill_logprobs = prefill_logprobs.view(-1).tolist()
