@@ -13,8 +13,9 @@ parser.add_argument(
     "--model",
     type=str,
     required=True,
-    choices=["llama", "qwen", "qwen7b", "llama3", "llama3-8b", "qwen2moe", "deepseek_v2", "deepseek_v3"],
-    help="Model name to test (e.g., llama, qwen, qwen7b, llama3, llama3-8b, qwen2moe, deepseek_v2, deepseek_v3)",
+    choices=["llama2-70b", "llama2-7b", "llama3-70b", "llama3.1-8b",
+             "qwen2-72b", "qwen2.5-32b", "qwen2.5-14b", "qwen2-7b",  "qwen2-57b-a14b", "deepseek_v2", "deepseek_v3"],
+    help="Model name to test (e.g., llama2-70b, llama2-7b, llama3-70b, llama3.1-8b, qwen2-72b, qwen2.5-32b, qwen2.5-14b, qwen2-7b, qwen2-57b-a14b, deepseek_v2, deepseek_v3)",
 )
 parser.add_argument(
     "--quantize",
@@ -71,27 +72,39 @@ CONTEXT_LEN = soph_config.CONTEXT_LEN
 
 def default_llama_model(model, quantize, path):
     model_configs = {
-        "llama": {
+        "llama2-70b": {
             "gptq": {"model_id": "Llama-2-70B-Chat-GPTQ", "dtype": "float16"},
             "default": {"model_id": "Llama-2-70b-chat-hf", "dtype": "float16"}
         },
-        "qwen": {
+        "llama2-7b": {
+            "gptq": {"model_id": "Llama-2-7b-Chat-GPTQ", "dtype": "float16"},
+            "default": {"model_id": "llama-2-7b-chat-hf", "dtype": "float16"},
+        },
+        "llama3-70b": {
+            "gptq": {"model_id": "Meta-Llama-3-70B-Instruct-GPTQ-Int4", "dtype": "float16"},
+            "default": {"model_id": "Llama-3-70B-Instruct", "dtype": "float16"}
+        },
+        "llama3.1-8b": {
+            "gptq": {"model_id": "Meta-Llama-3.1-8B-Instruct-GPTQ-Int4", "dtype": "float16"},
+            "default": {"model_id": "Meta-Llama-3.1-8B-Instruct", "dtype": "float16"}},
+        "qwen2-72b": {
             "gptq": {"model_id": "Qwen2-72B-Instruct-GPTQ-Int4", "dtype": "float16"},
             "default": {"model_id": "Qwen2-72B-Instruct", "dtype": "bfloat16"}
         },
-        "qwen7b": {
+        "qwen2.5-32b": {
+            "gptq": {"model_id": "Qwen2.5-32B-Instruct-GPTQ-Int4", "dtype": "float16"},
+            "default": {"model_id": "Qwen2.5-32B-Instruct", "dtype": "bfloat16"}
+        },
+        "qwen2.5-14b": {
+            "gptq": {"model_id": "Qwen2.5-14B-Instruct-GPTQ-Int4", "dtype": "float16"},
+            "default": {"model_id": "Qwen2.5-14B-Instruct", "dtype": "bfloat16"}
+        },
+        "qwen2-7b": {
             "gptq": {"model_id": "Qwen2-7B-Instruct-GPTQ-Int4", "dtype": "float16"},
             "default": {"model_id": "Qwen2-7B", "dtype": "bfloat16"}
         },
-        "llama3": {
-            "gptq": {"model_id": "Meta-Llama-3-70B-Instruct-GPTQ-Int4", "dtype": "float16"},
-            "default": {"model_id": "Llama-3.1-70B-Instruct", "dtype": "float16"}
-        },
-        "llama3-8b": {
-            "gptq": {"model_id": "Meta-Llama-3-8B-Instruct-GPTQ-Int4", "dtype": "float16"},
-            "default": {"model_id": "Meta-Llama-3.1-8B", "dtype": "float16"}},
-        "qwen2moe": {
-            "gptq": {"model_id": "Qwen2-57B-A14B-Instruct","dtype": "bfloat16"},
+        "qwen2-57b-a14b": {
+            "gptq": {"model_id": "Qwen2-57B-A14B-Instruct-GPTQ-Int4","dtype": "float16"},
             "default": {"model_id": "Qwen2-57B-A14B-Instruct", "dtype": "bfloat16"}
         },
         "deepseek_v2": {
@@ -152,14 +165,23 @@ def llama_chat_wrapper(question):
     return res
 
 def deepseek_chat_wrapper(question):
-    res = f"<|begin▁of▁sentence|>User:\n{question}.\n\nAssistant:"
+    res = f"<｜begin▁of▁sentence｜><｜User｜>{question}<｜Assistant｜>"
     return res
 
-CHAT_WRAPPER = {"llama": llama_chat_wrapper, "qwen": qwen_chat_wrapper, "qwen7b": qwen_chat_wrapper,
-                "llama3": llama_chat_wrapper, "llama3-8b": llama_chat_wrapper,
-                "deepseek_v2": deepseek_chat_wrapper, "deepseek_v3": deepseek_chat_wrapper}
-CHAT_WRAPPER_TOKEN_NUM = {"llama": 27, "qwen": 19, "qwen7b":19, "llama3": 27, "llama3-8b": 27,
-                          "deepseek_v2":9, "deepseek_v3":9}
+CHAT_WRAPPER = {"llama2-70b": llama_chat_wrapper, "llama2-7b": llama_chat_wrapper,
+                "llama3-70b": llama_chat_wrapper, "llama3.1-8b": llama_chat_wrapper,
+                "qwen2-72b": qwen_chat_wrapper, "qwen2.5-32b": qwen_chat_wrapper,
+                "qwen2.5-14b": qwen_chat_wrapper, "qwen2-7b": qwen_chat_wrapper,
+                "qwen2-57b-a14b": qwen_chat_wrapper,
+                "deepseek_v2": deepseek_chat_wrapper, "deepseek_v3": deepseek_chat_wrapper
+                }
+CHAT_WRAPPER_TOKEN_NUM = {"llama2-70b": 27, "llama2-7b": 27,
+                          "llama3-70b": 27, "llama3.1-8b": 27,
+                          "qwen2-72b": 19, "qwen2.5-32b":19,
+                          "qwen2.5-14b": 19, "qwen2-7b":19,
+                          "qwen2-57b-a14b":19,
+                          "deepseek_v2":9, "deepseek_v3":9
+                          }
 
 
 def defatult_multi_batch_pb(num_request, mode="chat"):

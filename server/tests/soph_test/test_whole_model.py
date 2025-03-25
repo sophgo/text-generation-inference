@@ -22,8 +22,8 @@ parser.add_argument(
     "--model",
     type=str,
     required=True,
-    choices=["llama", "qwen", "llama3", "qwen2moe", "deepseek_v2", "deepseek_v3"],
-    help="Model name to test (e.g., llama, qwen, llama3, qwen2moe, deepseek_v2, deepseek_v3)",
+    choices=["llama2-7b", "llama3.1-8b", "qwen2.5-32b", "qwen2.5-14b", "qwen2-7b", "qwen2-57b-a14b", "deepseek_v2", "deepseek_v3"],
+    help="Model name to test (e.g., llama2-7b, llama3.1-8b, qwen2.5-32b, qwen2.5-14b, qwen2-7b, qwen2-57b-a14b, deepseek_v2, deepseek_v3)",
 )
 parser.add_argument(
     "--quantize",
@@ -53,20 +53,28 @@ CONTEXT_LEN = soph_config.CONTEXT_LEN
 
 def default_llama_model(model, quantize, path):
     model_configs = {
-        "llama": {
+        "llama2-7b": {
             "gptq": {"model_id": "Llama-2-7b-Chat-GPTQ", "dtype": "float16"},
             "default": {"model_id": "llama-2-7b-chat-hf", "dtype": "float16"},
         },
-        "llama3": {
+        "llama3.1-8b": {
             "gptq": {"model_id": "Meta-Llama-3.1-8B-Instruct-GPTQ-INT4", "dtype": "float16"},
-            "default": {"model_id": "Meta-Llama-3.1-8B", "dtype": "float16"},
+            "default": {"model_id": "Meta-Llama-3.1-8B-Instruct", "dtype": "float16"},
         },
-        "qwen": {
+        "qwen2.5-32b": {
+            "gptq": {"model_id": "Qwen2.5-32B-Instruct-GPTQ-Int4", "dtype": "float16"},
+            "default": {"model_id": "Qwen2.5-32B-Instruct", "dtype": "bfloat16"}
+        },
+        "qwen2.5-14b": {
+            "gptq": {"model_id": "Qwen2.5-14B-Instruct-GPTQ-Int4", "dtype": "float16"},
+            "default": {"model_id": "Qwen2.5-14B-Instruct", "dtype": "bfloat16"}
+        },
+        "qwen2-7b": {
             "gptq": {"model_id": "Qwen2-7B-Instruct-GPTQ-Int4","dtype": "float16"},
             "default": {"model_id": "Qwen2-7B-Instruct", "dtype": "bfloat16"}
         },
-        "qwen2moe": {
-            "gptq": {"model_id": "Qwen2-57B-A14B-Instruct","dtype": "bfloat16"},
+        "qwen2-57b-a14b": {
+            "gptq": {"model_id": "Qwen2-57B-A14B-Instruct-GPTQ-Int4","dtype": "float16"},
             "default": {"model_id": "Qwen2-57B-A14B-Instruct", "dtype": "bfloat16"}
         },
         "deepseek_v2": {
@@ -132,9 +140,14 @@ def deepseek_chat_wrapper(question):
     res = f"<｜begin▁of▁sentence｜><｜User｜>{question}<｜Assistant｜>"
     return res
 
-CHAT_WRAPPER = {"llama": llama_chat_wrapper, "qwen": qwen_chat_wrapper, "llama3": llama_chat_wrapper, "qwen2moe": qwen_chat_wrapper,
+CHAT_WRAPPER = {"llama2-7b": llama_chat_wrapper, "llama3.1-8b": llama_chat_wrapper,
+                "qwen2.5-32b": qwen_chat_wrapper, "qwen2.5-14b": qwen_chat_wrapper,
+                "qwen2-7b": qwen_chat_wrapper, "qwen2-57b-a14b": qwen_chat_wrapper,
                 "deepseek_v2": deepseek_chat_wrapper, "deepseek_v3": deepseek_chat_wrapper}
-CHAT_WRAPPER_TOKEN_NUM = {"llama": 27, "qwen": 19, "llama3":27, "qwen2moe": 19, "deepseek_v2":9, "deepseek_v3":9}
+CHAT_WRAPPER_TOKEN_NUM = {"llama2-7b": 27, "llama3.1-8b": 27,
+                          "qwen2.5-32b":19, "qwen2.5-14b": 19,
+                          "qwen2-7b":19, "qwen2-57b-a14b":19,
+                          "deepseek_v2":9, "deepseek_v3":9}
 
 
 def defatult_multi_batch_pb(num_request, mode="chat"):
