@@ -997,7 +997,6 @@ class FlashCausalLMBatch(Batch):
         )
         cu_seqlen_prefill = self.input_lengths_tensor.new_zeros(len(self) + 1, dtype=torch.int32,
                                                                 device=device if device.type != 'tpu' else 'cpu')
-        # cu_seqlen_prefill = cu_seqlen_prefill.to('cpu')
         torch.cumsum(self.input_lengths_tensor, out=cu_seqlen_prefill[1:], dim=0)
         self.cu_seqlen_prefill = cu_seqlen_prefill.to(device)
         self.cache_lengths_tensor = torch.tensor(
@@ -1212,7 +1211,7 @@ class FlashCausalLMBatch(Batch):
             )
             adapter_segments, adapter_segment_indices = find_segments(adapter_indices)
         else:
-            adapter_indices = torch.zeros(self.input_ids.shape[0])
+            adapter_indices = torch.zeros(self.input_ids.shape[0], device=device)
             adapter_segments = [0, len(adapter_indices)]
             adapter_segment_indices = [len(adapter_indices) - 1]
 
@@ -2131,7 +2130,7 @@ class FlashCausalLM(Model):
             batch.position_ids = batch.position_ids[indices]
             batch.slot_indices = batch.slot_indices[indices]
             batch.adapter_meta.adapter_indices = batch.adapter_meta.adapter_indices[
-                indices.to('cpu')
+                indices
             ]
         # Zipped iterator
         iterator = zip(
@@ -2145,14 +2144,20 @@ class FlashCausalLM(Model):
             batch.prefilling_mask,
         )
 
+        # Update values
+        # These values can be updated without a GPU -> CPU sync
+        if not prefill or (prefill and finished_prefilling):
+            batch.speculative_ids = speculative_ids
+            batch.position_ids += accepted_ids
+            batch.slot_indices += accepted_ids
         # We do two for loops as the first one can run completely asynchronously from the GPU while for the second
         # one, we need to first do a GPU <-> CPU sync
         # It is faster if we delay this sync for the maximum amount of time
         # For each member of the batch
         # Cumulative length
+        accepted_ids = accepted_ids.cpu()
         cu_accepted_ids = accepted_ids.new_zeros(accepted_ids.shape[0] + 1, device='cpu')
-        torch.cumsum(accepted_ids.to('cpu'), dim=0, out=cu_accepted_ids[1:])
-        cu_accepted_ids = cu_accepted_ids.to(accepted_ids.device)
+        torch.cumsum(accepted_ids, dim=0, out=cu_accepted_ids[1:])
         if current_prefilling_mask[0]:
             cumulative_length = 0
             for i, (
