@@ -563,7 +563,8 @@ class FlashLlamaModel(torch.nn.Module):
         self.embed_tokens = SophTensorEmbedding(
             prefix="model.embed_tokens"  if not prefix else f"{prefix}.model.embed_tokens", weights=weights
         )
-
+        if soph_config.DEBUG_MODE:
+            config.num_hidden_layers = soph_config.DEBUG_HIDDEN_LAYERS
         self.layers = nn.ModuleList()
         with no_fp8(weights):
             self.layers.append(

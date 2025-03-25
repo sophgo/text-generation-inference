@@ -273,14 +273,11 @@ class LlavaNextForConditionalGeneration(nn.Module):
                     )
                 new_image_features.append(image_feature)
             image_features = torch.stack(new_image_features, dim=0)
-            """logger.info(f"***image_features postprocessed, start merging text + image ***")
-            if not torch.equal(input_ids.cpu(), input_ids_cpu):
-                logger.info(f"***input_ids have been modified!***")
-                import pdb; pdb.set_trace()"""
+            # logger.info(f"***input_ids: {input_ids.shape}, {input_ids.cpu()} ***")
             inputs_embeds = self._merge_input_ids_with_image_features(
                 input_ids, inputs_embeds, image_features
             )
-        #logger.info(f"***image_features merged with text, start text_model.model ***")
+        # logger.info(f"***inputs_embeds: {inputs_embeds.shape}, {inputs_embeds.cpu()} ***")
         hidden_states = self.text_model.model(
             inputs_embeds=inputs_embeds,
             position_ids=position_ids,
@@ -295,7 +292,10 @@ class LlavaNextForConditionalGeneration(nn.Module):
             adapter_data=adapter_data,
         )
         if lm_head_indices is not None:
+            # logger.info(f"***lm_head_indices: {lm_head_indices.cpu()}, hi dden_states.shape:{hidden_states.shape}***")
             hidden_states = hidden_states[lm_head_indices]
+        # else:
+            # logger.info(f"***lm_head_indices is None, hidden_states.shape:{hidden_states.shape}***")
         logits, speculative_logits = self.text_model.lm_head(hidden_states)
-
+        # logger.info(f"***logits is None:{logits is None}; speculative_logits is None: {speculative_logits is None} ***")
         return logits, speculative_logits

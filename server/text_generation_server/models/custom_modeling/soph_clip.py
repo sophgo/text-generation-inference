@@ -24,6 +24,7 @@ from text_generation_server.layers import (
 from loguru import logger
 import time
 import torch_tpu
+import soph_config
 
 class CLIPVisionEmbeddings(nn.Module):
     def __init__(self, prefix, config: CLIPVisionConfig, weights):
@@ -205,8 +206,9 @@ class SophCLIPMLP(nn.Module):
         return mlp_out
 
 class CLIPEncoderLayer(nn.Module):
-    def __init__(self, prefix, config: CLIPConfig, weights):
+    def __init__(self, index, prefix, config: CLIPConfig, weights):
         super().__init__()
+        logger.info(f'Init vision model layer {index}...')
         self.embed_dim = config.hidden_size
         self.self_attn = SophCLIPAttention(
             prefix=f"{prefix}.self_attn", config=config, weights=weights
@@ -350,14 +352,17 @@ class CLIPEncoder(nn.Module):
     def __init__(self, prefix, config: CLIPConfig, weights):
         super().__init__()
         self.config = config
+        if soph_config.DEBUG_MODE:
+            config.num_hidden_layers = soph_config.DEBUG_HIDDEN_LAYERS
         self.layers = nn.ModuleList(
             [
                 CLIPEncoderLayer(
-                    prefix=f"{prefix}.layers.{i}", config=config, weights=weights
+                    index=layer_id,
+                    prefix=f"{prefix}.layers.{layer_id}", config=config, weights=weights
                 )
-                for i in range(config.num_hidden_layers)
+                for layer_id in range(config.num_hidden_layers)
                 # layer_id range modified for quick test
-                #for i in range(1)
+                # for layer_id in range(1)
             ]
         )
         self.head_size = self.layers[0].self_attn.head_size

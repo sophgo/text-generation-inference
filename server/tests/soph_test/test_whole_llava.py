@@ -100,10 +100,10 @@ def defatult_multi_batch_pb(num_request, max_new_tokens, img_pth, question):
 
     img_chunk = generate_pb2.InputChunk(image=image_instance)
     txt_head_chunk = generate_pb2.InputChunk(text = prompt_header)
-    txt_tail_chunk = generate_pb2.InputChunk(text = question)
+    txt_tail_chunk = generate_pb2.InputChunk(text = question + "ASSISTANT:")
     #Note: for VLM unit test, adjust the chunk list contents to fit the format requirements of different VLMs
     #input_chunks=generate_pb2.Input(chunks=[txt_head_chunk, img_chunk, txt_tail_chunk])
-    input_str = f"{prompt_header}{get_pic(img_pth)}){question}"
+    input_str = f"{prompt_header}{get_pic(img_pth)}){question}ASSISTANT:"
 
     #prepare request to generate a batch
     requests = []
@@ -126,7 +126,6 @@ def defatult_multi_batch_pb(num_request, max_new_tokens, img_pth, question):
 
 
 def test_whole_model(model_pth, img_pth, question, max_new_tokens, batches):
-    logger.info(f"current pid: {os.getpid()}")
     model = default_llava_model(model_pth)
     num_blocks = max(1024, (math.ceil((MAX_IMG_LEN + max_new_tokens + len(prompt_header) + len(question)) / BLOCK_SIZE) * batches))
     logger.info(f"***num_blocks assigned for KV cache: {num_blocks}")
@@ -168,14 +167,14 @@ def test_whole_model(model_pth, img_pth, question, max_new_tokens, batches):
                     generated_text[generation.request_id] = generation.tokens.texts[0]
                 else:
                     generated_text[generation.request_id] += generation.tokens.texts[0]
-            #logger.info(f"generation: {generations}")
+            logger.info(f"Token {i} {[g.tokens.texts[0] for g in generations]}")
             if next_batch is None:
                 break
             if iter > 0:
                 torch_tpu.tpu.optimer_utils.OpTimer_dump()
                 #torch.ops.my_ops.disable_profile()
-            for key in generated_text.keys():
-                logger.info(f"rank: {RANK}, Batch {key}: {generated_text[key]}")
+        for key in generated_text.keys():
+            logger.info(f"rank: {RANK}, Batch {key}: {generated_text[key]}")
         logger.warning(f'FTL: {time_list[0] / 1000**2:.1f}ms, TPS: {batches / np.mean(time_list[1:]) * 1000**3:.1f}')
         del cache_manager
         logger.info(f"-----------------------------")
