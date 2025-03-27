@@ -115,7 +115,7 @@ def defatult_multi_batch_pb(num_request, max_new_tokens, img_pth, question):
                 input_chunks=generate_pb2.Input(
                     chunks=[txt_head_chunk, img_chunk, txt_tail_chunk]
                 ),
-                prefill_logprobs=True,
+                prefill_logprobs=False,
                 #truncate=32,
                 parameters=default_pb_parameters(),
                 stopping_parameters=default_pb_stop_parameters(max_new_tokens),
