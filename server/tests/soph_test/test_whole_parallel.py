@@ -204,7 +204,7 @@ def test_whole_model(batches=1, model_id="llama", model_path='/data', quantize=N
         if it > 0:
             logger.info('Sleep for 2')
             time.sleep(2)
-            if not decode_only and enable_profile and RANK == 0:
+            if not decode_only and enable_profile:
                 torch.ops.my_ops.enable_profile(max_record_num, book_keeping)
         cache_manager = model.init_kv_cache(
             num_blocks,
@@ -234,13 +234,13 @@ def test_whole_model(batches=1, model_id="llama", model_path='/data', quantize=N
                     generated_text[generation.request_id] = generation.tokens.texts[0]
                 else:
                     generated_text[generation.request_id] += generation.tokens.texts[0]
-            if decode_only and it > 0 and enable_profile and RANK == 0 and i == 0:
+            if decode_only and it > 0 and enable_profile and i == 0:
                 torch.ops.my_ops.enable_profile(max_record_num, book_keeping)
             logger.info(f"Token {i} {[g.tokens.texts[0] for g in generations]}")
             if next_batch is None:
                 break
 
-        if enable_profile and RANK == 0 and it > 0:
+        if enable_profile and it > 0:
             #torch_tpu.tpu.optimer_utils.OpTimer_dump()
             torch.ops.my_ops.disable_profile()
 
