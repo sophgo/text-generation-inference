@@ -220,6 +220,8 @@ class SophLlamaRMSNorm(nn.Module):
         )
         return residual
 
+def get_linear_weight(weights, prefix):
+    return weights.get_tensor(f"{prefix}.weight"), weights.get_tensor(f"{prefix}.weight_scale_inv")
 
 class DeepseekV3Attention(torch.nn.Module):
     def __init__(
@@ -270,6 +272,8 @@ class DeepseekV3Attention(torch.nn.Module):
                 config.num_key_value_heads // weights.process_group.size()
             )
 
+        self.weight_block_size = 128
+
         if self.q_lora_rank is None:
             self.q_proj = TensorParallelColumnLinear.load(
                 config,
@@ -278,14 +282,8 @@ class DeepseekV3Attention(torch.nn.Module):
                 bias=config.attention_bias,
             )
         else:
-            self.q_a_proj = get_linear(
-                weight=weights.get_weights(f"{prefix}.q_a_proj"),
-                bias=(
-                    weights.get_tensor(f"{prefix}.q_a_proj.bias")
-                    if config.attention_bias
-                    else None
-                ),
-            )
+            self.q_a_proj_weight = get_linear_weight(weights, f"{prefix}.q_a_proj")
+
             self.q_a_layernorm = SophLlamaRMSNorm(
             prefix=f"{prefix}.q_a_layernorm", weights=weights, eps=config.rms_norm_eps
             )
@@ -337,12 +335,7 @@ class DeepseekV3Attention(torch.nn.Module):
                 self.kv_b_proj.linear.weight.reshape(self.num_heads, -1, self.kv_lora_rank),
                 [self.qk_nope_head_dim, self.value_head_size], dim=1)]
 
-        self.o_proj = TensorParallelRowLinear.load(
-            config,
-            prefix=f"{prefix}.o_proj",
-            weights=weights,
-            bias=False,
-        )
+        self.o_proj_weight = weights.get_weights_row(prefix=f"{prefix}.o_proj")
         self.num_groups = self.num_heads // self.num_key_value_heads
         self.kv_head_mapping = torch.arange(
             0, self.num_key_value_heads, dtype=torch.int32, device=weights.device
@@ -402,7 +395,9 @@ class DeepseekV3Attention(torch.nn.Module):
         if self.q_lora_rank is None:
             query = self.q_proj(hidden_states)
         else:
-            torch.matmul(hidden_states, self.q_a_proj.weight.T, out=lquery)
+            torch.ops.my_ops.mm_w8a16_dq_forward(
+                hidden_states, *self.q_a_proj_weight, lquery,
+                self.weight_block_size)
             self.q_a_layernorm(normed_lquery, lquery)
             torch.matmul(normed_lquery, self.q_b_proj.linear.weight.T, out=query)
 
@@ -454,10 +449,12 @@ class DeepseekV3Attention(torch.nn.Module):
                                              self.qk_rope_head_dim, block_tables.size(1), max_s, block_size, self.softmax_scale, 3)
 
         attention_output[2].copy_(attention_output[1][..., : self.value_head_size])
-        torch.matmul(
+        torch.ops.my_ops.mm_w8a16_dq_forward(
             attention_output[2].reshape(-1, self.num_heads * self.value_head_size),
-            self.o_proj.linear.weight.T,
-            out=attention_output[3])
+            self.o_proj_weight.weight,
+            self.o_proj_weight.weight_scale,
+            attention_output[3],
+            self.weight_block_size)
 
         if self.process_group.size() > 1:
             torch.distributed.all_reduce(attention_output[3], group=self.process_group)
