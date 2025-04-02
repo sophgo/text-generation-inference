@@ -611,9 +611,21 @@ class DeepseekV3MoE(nn.Module):
 
         torch.matmul(x, self.gate.weight.T, out=router_logits)
 
+        if self.scoring_func == "sigmoid":
+            torch.sigmoid(router_logits, out=router_logits)
+        else:
+            raise NotImplementedError(
+                f"insupportable scoring function for MoE gating: {self.scoring_func}"
+            )
+
         torch.topk(
             router_logits, k=self.top_k, dim=-1, sorted=False,
             out=(routing_weights, selected_experts))
+
+        if self.shared_experts is not None:
+            shared_output = self.shared_experts(x, shared_expert_out_buf)
+        else:
+            shared_output = None
 
         # gathered_experts_out_buf is of shape (seq x k x hs)
         output_sample = None
@@ -638,18 +650,6 @@ class DeepseekV3MoE(nn.Module):
                                                 block_size, num_experts, num_experts_per_tok,
                                                 use_grouped_topk, num_expert_group, topk_group,
                                                 None, None, None, False)
-
-        if self.shared_experts is not None:
-            shared_output = self.shared_experts(x, shared_expert_out_buf)
-        else:
-            shared_output = None
-
-        if self.scoring_func == "sigmoid":
-            torch.sigmoid(routing_weights, out=routing_weights)
-        else:
-            raise NotImplementedError(
-                f"insupportable scoring function for MoE gating: {self.scoring_func}"
-            )
 
         if self.norm_topk_prob:
             torch.sum(routing_weights, dim=-1, keepdim=True, out=denominator) # + 1e-20
