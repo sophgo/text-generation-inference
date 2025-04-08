@@ -312,6 +312,7 @@ class FlashCausalLMBatch(Batch):
             requests_idx_mapping[r.id] = i
 
             prompt_length = len(tokenized_input)
+            logger.info(f'Batch {i} input length {prompt_length}')
             prompt_lengths.append(prompt_length)
 
             cache_length = r.cache_len
@@ -2183,7 +2184,7 @@ class FlashCausalLM(Model):
         # instantly become of shape [BATCH_SIZE]
         if prefill and finished_prefilling:
             indices = batch.cu_seqlen_prefill[1:] - 1
-            batch.position_ids = batch.position_ids[indices]
+            batch.position_ids = batch.position_ids.contiguous()[indices]
             batch.slot_indices = batch.slot_indices[indices]
             batch.adapter_meta.adapter_indices = batch.adapter_meta.adapter_indices[
                 indices

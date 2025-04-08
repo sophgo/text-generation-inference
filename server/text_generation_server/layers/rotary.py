@@ -602,6 +602,18 @@ class RotaryPositionEmbeddingMultimodalSections(PositionRotaryEmbedding):
         self._update_cos_sin_cache(dtype, position_ids.device, max_s)
         slen = position_ids.shape[0]
 
-        cos = self._cos_cached[position_ids].gather(1, self._sections[:slen])
-        sin = self._sin_cached[position_ids].gather(1, self._sections[:slen])
+        # cos = self._cos_cached[position_ids].gather(1, self._sections[:slen])
+        # sin = self._sin_cached[position_ids].gather(1, self._sections[:slen])
+
+        x_ids = position_ids.cpu()
+        sec_cpu = self._sections[:slen].cpu().to(torch.int64)
+
+        x = self._cos_cached.cpu()
+        x = x[x_ids]
+        cos = x.gather(1, sec_cpu)
+
+        x = self._sin_cached.cpu()
+        x = x[x_ids]
+        sin = x.gather(1, sec_cpu)
+
         return cos, sin

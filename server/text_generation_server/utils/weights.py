@@ -374,20 +374,12 @@ class Weights:
             shard_block_size = block_size // world_size
             start = rank * shard_block_size
             stop = (rank + 1) * shard_block_size
-            if rank == world_size - 1:
-                if dim == 0:
-                    tensor = slice_[block_offset + start : ]
-                elif dim == 1:
-                    tensor = slice_[:, block_offset + start : ]
-                else:
-                    raise NotImplementedError("Currently only dim=0 or dim=1 is supported")
+            if dim == 0:
+                tensor = slice_[block_offset + start : block_offset + stop]
+            elif dim == 1:
+                tensor = slice_[:, block_offset + start : block_offset + stop]
             else:
-                if dim == 0:
-                    tensor = slice_[block_offset + start : block_offset + stop]
-                elif dim == 1:
-                    tensor = slice_[:, block_offset + start : block_offset + stop]
-                else:
-                    raise NotImplementedError("Currently only dim=0 or dim=1 is supported")
+                raise NotImplementedError("Currently only dim=0 or dim=1 is supported")
             tensors.append(tensor)
             block_offset += block_size
         tensor = torch.cat(tensors, dim=dim)

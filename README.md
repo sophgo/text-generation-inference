@@ -188,7 +188,7 @@ curl localhost:8080/v1/chat/completions \
               -v <DATA_PATH>:/data \
               -v /opt/tpuv7:/opt/tpuv7 \
               --entrypoint /bin/bash \
-              soph_tgi:3.1.0-slim
+              soph_tgi:3.2.0-slim
     ```
 
 2. 进入docker容器，进入`/usr/src/server`目录并初始化环境：
@@ -271,36 +271,40 @@ CONTEXT_LEN=512 DECODE_TOKEN_LEN=32 torchrun --nproc_per_node 2 --nnodes 1 tests
 ```
 
 
-### 测试多模态模型（LLaVa-Next）推理性能
+### 测试[LLaVa-Next (1.6)，Qwen2.5-VL] 模型推理性能
+#### 测试输入准备
+1. 准备模型权重
+下载模型权重并放置于docker内目录`/data/`下: [llava-v1.6-vicuna-7b](https://huggingface.co/liuhaotian/llava-v1.6-vicuna-7b), [Qwen2.5-VL-7B-Instruct](https://huggingface.co/Qwen/Qwen2.5-VL-7B-Instruct)
+2. 准备输入图片
 
-#### 通过单测脚本测试LLaVa-Next推理性能
+#### 通过单测脚本测试LLaVa-Next/QWen2.5-VL推理性能
 
 1. 测试单芯性能：
 
     快速测试：
-
-    ```shell
-    python tests/soph_test/test_whole_llava.py
+    ```python
+    python tests/soph_test/test_whole_vlm.py /data/llava-v1.6-vicuna-7b
+    python tests/soph_test/test_whole_vlm.py /data/Qwen2.5-VL-7B-Instruct
     ```
 
     如需指定运行芯片， 模型/输入路径，生成文本长度，测试batch数目等参数，可参考以下样例：
 
-    ```shell
-    CHIP_MAP=1 python tests/soph_test/test_whole_llava.py --model /data/llava-v1.6-vicuna-7b/  --max_new_tokens 20 --batch 8
+    ```python
+    CHIP_MAP=1 DECODE_TOKEN_LEN=20 python tests/soph_test/test_whole_vlm.py --model-id /data/llava-v1.6-vicuna-7b  --image /data/images/chicken_on_money.png --batch 8
     ```
     如未通过`--image`指定本地输入图片，将使用默认测试图片。
 2. 测试单卡双芯上推理性能
-
-    ```shell
-    CHIP_MAP=0,1 torchrun --nproc_per_node 2 --nnodes 1 tests/soph_test/test_whole_llava.py  --batch=4
+    ```python
+    CHIP_MAP=0,1 torchrun --nproc_per_node 2 --nnodes 1 tests/soph_test/test_whole_vlm.py --model-id /data/llava-v1.6-vicuna-7b --batch 4
     ```
 
-#### 通过text-generation-launcher启动LLaVa-Next推理
+#### 通过text-generation-launcher启动LLaVa-Next/QWen2.5-VL推理
 1. 启动推理服务器
     在TGI docker中启动推理服务器：
 
     ```shell
     text-generation-launcher --model-id /data/llava-v1.6-vicuna-7b/  --hostname 0.0.0.0 -p 80
+    text-generation-launcher --model-id /data/Qwen2.5-VL-7B-Instruct --hostname 0.0.0.0 -p 80 --max-batch-prefill-tokens 14999 --max-total-tokens 15000
     ```
 2. 发送推理请求
 
@@ -333,7 +337,8 @@ CONTEXT_LEN=512 DECODE_TOKEN_LEN=32 torchrun --nproc_per_node 2 --nnodes 1 tests
     重新加载驱动即可使配置生效。
 
 ## 准确率测试
-目前支持在`MMLU`和`C-Eval`两个数据集上对TGI服务进行端到端准确率测试。
+纯文本准确度测试：目前支持在`MMLU`和`C-Eval`两个数据集上对TGI服务进行端到端准确率测试。
+多模态准确度测试：目前支持在`MMMU`这个数据集上对TGI多模态服务进行端到端准确率测试。
 
 如果使用该项目提供的准确性测试脚本，需要在host端安装一些python依赖包：
 
@@ -363,6 +368,19 @@ mv data.tar data/mmlu
 cd data/mmlu; tar xf data.tar
 ```
 
+MMMU数据集下载地址：
+https://huggingface.co/datasets/MMMU/MMMU
+
+```shell
+mkdir data
+cd data
+git clone https://huggingface.co/datasets/MMMU/MMMU
+```
+
+### 启动TGI服务
+
+按照章节 [部署推理服务](#部署推理服务) 通过docker启动TGI推理服务，服务启动成功后可进行准确性测试。
+
 ### 准确率测试
 
 按照前文描述以交互模式TGI docker。进入`evaluation`目录执行对应脚本可进行准确性测试，可以执行如下命令查看脚本参数：
@@ -378,7 +396,7 @@ python eval/evaluate_mmlu.py -d data/mmlu/data/ -s results/mmlu/ --ip 127.0.0.1 
 python eval/evaluate_chat_mmlu.py -d data/mmlu/data/ -s results/mmlu_chat/ --ip 127.0.0.1 --port 8080
 python eval/evaluate_ceval.py -d data/ceval/ -s results/ceval/ --ip 127.0.0.1 --port 8080
 python eval/evaluate_chat_ceval.py -d data/ceval/ -s results/ceval_chat/ --ip 127.0.0.1 --port 8080
-
+python eval/evaluate_mmmu.py -d data/MMMU --ip 127.0.0.1 --port 8080
 ```
 
 Chat模式 VS Generation模式：

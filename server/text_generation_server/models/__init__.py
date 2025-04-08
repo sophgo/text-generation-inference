@@ -215,6 +215,11 @@ if SYSTEM == 'sophtpu':
     from text_generation_server.models.custom_modeling.soph_qwen2moe_modeling import (
         Qwen2moeForCausalLM,
     )
+    from text_generation_server.models.custom_modeling.soph_qwen2_5_vl import (
+        Qwen2_5VLForConditionalGeneration,
+        Qwen2_5_VLConfig,
+        Qwen2_5_VLProcessor,
+    )
 
 if FLASH_ATTENTION:
     __all__.append(FlashCausalLM)
@@ -477,7 +482,7 @@ def get_model(
         elif method == "fbgemm_fp8" or method == "fp8":
             log_master(logger.info, "Auto selecting quantization method fp8")
             quantize = "fp8"
-        if method == "compressed-tensors":
+        elif method == "compressed-tensors":
             log_master(
                 logger.info, "Auto selecting quantization method compressed-tensors"
             )

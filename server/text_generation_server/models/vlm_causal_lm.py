@@ -131,7 +131,7 @@ def image_text_replacement(processor, image_input, config, image_id: int) -> str
 
     elif config.model_type == "paligemma":
         return "<image>" * config.text_config.num_image_tokens
-    elif config.model_type == "qwen2_vl":
+    elif config.model_type in {"qwen2_vl", "qwen2_5_vl"}:
         grid_t, grid_h, grid_w = image_input["image_grid_thw"][image_id]
         num_pads = grid_t * grid_h * grid_w // 4
         padding = "<|image_pad|>" * num_pads
@@ -341,7 +341,10 @@ class VlmCausalLMBatch(FlashCausalLMBatch):
             else:
                 batch.image_sizes = None
             if "image_grid_thw" in image_inputs:
-                batch.image_grid_thw = image_inputs["image_grid_thw"].to(device=device)
+                if SYSTEM == "sophtpu":
+                    batch.image_grid_thw = image_inputs["image_grid_thw"].cpu()
+                else:
+                    batch.image_grid_thw = image_inputs["image_grid_thw"].to(device=device)
             else:
                 batch.image_grid_thw = None
         else:
@@ -362,26 +365,24 @@ class VlmCausalLM(FlashCausalLM):
         batch_class=VlmCausalLMBatch,
         revision,
         trust_remote_code: bool,
-        default_dtype: torch.dtype = torch.float16,
-        dtype: Optional[torch.dtype] = None,
+        # default_dtype: torch.dtype = torch.float16,
+        # dtype: Optional[torch.dtype] = None,
         **kwargs,
     ):
         if PREFIX_CACHING:
             raise NotImplementedError("Vlm do not work with prefix caching yet")
+        dtype = kwargs.get('dtype', torch.float16)
         if SYSTEM == "sophtpu":
             self.process_group, rank, world_size, device_map = initialize_torch_distributed_sophon()
         else:
             self.process_group, rank, world_size = initialize_torch_distributed()
         if torch.cuda.is_available():
             device = torch.device(f"cuda:{rank}")
-            dtype = default_dtype if dtype is None else dtype
         elif SYSTEM == "sophtpu":
             device = torch.device(f"tpu:{device_map[rank]}")
-            dtype = default_dtype if dtype is None else dtype
         elif SYSTEM == "ipex":
             if hasattr(torch, "xpu") and torch.xpu.is_available():
                 device = torch.device(f"xpu:{rank}")
-                dtype = default_dtype if dtype is None else dtype
             else:
                 device = torch.device("cpu")
                 # Float16 doesn't exist on target.

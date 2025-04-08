@@ -376,9 +376,13 @@ class Qwen2Model(torch.nn.Module):
         max_s: int,
         true_max_s: int,
         prefill_cache_indices: Optional[torch.Tensor],
+        inputs_embeds: Optional[torch.Tensor]
     ) -> torch.Tensor:
         # init some value may be used later
-        hidden_states = self.embed_tokens(input_ids)
+        if inputs_embeds is not None:
+            hidden_states = inputs_embeds
+        else:
+            hidden_states = self.embed_tokens(input_ids)
         default_device = hidden_states.device
         default_dtype = hidden_states.dtype
         residual = None
@@ -401,7 +405,7 @@ class Qwen2Model(torch.nn.Module):
         )
         cos = cos.repeat(1, 1, 2).to(default_device)
         sin = sin.repeat(1, 1, 2).to(default_device)
-
+ 
         # mask
         mask = None     # do not generate mask, cause llama_attention generate mask in kernel
         # if cu_seqlen_prefill is not None:
@@ -427,7 +431,7 @@ class Qwen2Model(torch.nn.Module):
                 mlp_buffer,
                 rms_buffer,
             )
-
+ 
         self.norm_soph(rms_buffer, hidden_states, residual)
 
         return rms_buffer
@@ -494,6 +498,7 @@ class Qwen2ForCausalLM(torch.nn.Module):
             max_s,
             true_max_s,
             prefill_cache_indices,
+            None
         )
         if lm_head_indices is not None:
             hidden_states = hidden_states[lm_head_indices]
