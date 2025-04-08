@@ -160,11 +160,18 @@ CHAT_WRAPPER_TOKEN_NUM = {"llama": 27, "qwen": 19, "qwen7b":19, "llama3": 27, "l
 
 
 def defatult_multi_batch_pb(num_request, mode="chat"):
-    questions = [
-        "What is Deep Learning?",
-        # "What is TPU?",
-        # "Consider a scenario where an autonomous vehicle must make an ethical decision between two unavoidable outcomes: saving the passengers inside the vehicle or protecting pedestrians. Discuss how a large language model (LLM) could be integrated into the vehicle's decision-making system to assist with ethical considerations. What are the potential benefits and limitations of relying on an LLM for such critical decisions?",
-    ]*num_request
+    if os.path.exists('questions.txt'):
+        with open('questions.txt', 'r', encoding='utf-8') as f:
+            questions = [line.strip() for line in f.readlines() if line.strip() and not line.startswith('#')]
+        if len(questions) < num_request:
+            logging.error(f'Size mismatch: The number of questions is {len(questions)}, which is smaller than {num_request}.')
+    else:
+        questions = [
+            "What is Deep Learning?",
+            # "What is TPU?",
+            # "Consider a scenario where an autonomous vehicle must make an ethical decision between two unavoidable outcomes: saving the passengers inside the vehicle or protecting pedestrians. Discuss how a large language model (LLM) could be integrated into the vehicle's decision-making system to assist with ethical considerations. What are the potential benefits and limitations of relying on an LLM for such critical decisions?",
+        ] * num_request
+
     if mode == "chat":
         questions = [CHAT_WRAPPER[args.model](". " * max(0, CONTEXT_LEN - 5 - CHAT_WRAPPER_TOKEN_NUM[args.model]) + question) for question in questions]
     elif mode == "generation":

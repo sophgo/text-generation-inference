@@ -785,7 +785,7 @@ class DeepseekV3Model(torch.nn.Module):
                     weights,
                 )
                 for layer_id in range(config.num_hidden_layers)
-                #for layer_id in range(3, 5)
+                # for layer_id in range(3, 5)
             ]
         )
         self.norm_soph = SophLlamaRMSNorm(prefix=f"{prefix}.norm", weights=weights, eps=config.rms_norm_eps)

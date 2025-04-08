@@ -1,0 +1,111 @@
+How does China's role in the global AI chip market impact the development of AI infrastructure worldwide? What suggestions would DeepSeek provide for international collaboration?
+What is Deep Learning?
+当前中国人工智能在制造业中有哪些突破性应用?请结合具体案例说明DeepSeek如何助力企业实现智能化转型。
+What is Deep Learning?
+机器学习模型训练中，如何平衡数据隐私与模型性能？DeepSeek有哪些创新方法应对这一难题？
+小李、小王、小张三人分别从事教师、医生、律师职业。已知小李比律师年龄大，小王和医生不同岁，医生比小张年龄小，请问三人分别从事什么职业？
+从历史发展的角度，分析儒家思想对中国古代科技发展的影响，并举例说明在不同朝代这种影响的具体表现。
+以 “时空折叠处的相遇” 为题，创作一篇 1000 字左右的科幻小说，要求情节跌宕起伏，包含至少两个独特的科幻设定。
+“踌躇满志” 和 “胸有成竹” 这两个成语在语义、使用语境和情感色彩上有哪些细微差别？请结合具体例句说明。
+假如有一幅画，画中有一座古老的城堡矗立在悬崖边，城堡周围云雾缭绕，前方有一条蜿蜒的小路通向城堡大门，路边长着不知名的野花。请你详细描述这幅画给人的感觉，并想象如果自己身处画中会有怎样的经历。
+#If “apple” is coded as “bppmf”, then how is “banana” coded in the same way? Explain the coding rule.
+#In the history of English literature, how did the Romantic Movement influence the development of poetry? Analyze the characteristics of Romantic poetry and compare it with the previous literary trends.
+#Write a short story of about 300 words starting with the sentence “The old keychain, which had been in the drawer for years, suddenly began to glow brightly.” Make sure the story has a clear plot and an unexpected ending.
+#What are the differences between “imply” and “infer” in terms of meaning, usage, and grammar? Provide some examples to illustrate.
+#In Western cultures, the number 13 is often considered unlucky. Explain the possible origins of this superstition and how it is reflected in different aspects of Western life, such as in architecture, literature, or film.
+#在一个偏远小镇，有一家书店、一家咖啡馆和一家花店。每周一到周五，书店和咖啡馆上午 10 点开门，花店 11 点开门；周末书店 11 点开门，咖啡馆和花店 10 点开门。咖啡馆每周二休息，花店每周四休息，书店每周日休息。现在有个人，只有上午有时间，且希望在一个地方能同时买到书、咖啡和鲜花，他在一周内哪些时间可以实现这个需求？
+#从地理环境、历史文化和经济发展等多方面因素，分析川菜、粤菜、鲁菜形成各自独特风味的原因，并阐述这些菜系在当今全球化背景下是如何传播和演变的。
+#从前有一个神奇的盒子，只要对着它说出心中的愿望，第二天愿望就会实现，但每次实现愿望后，盒子就会缩小一点。有个小男孩得到了这个盒子，他许下的第一个愿望是得到一辆玩具汽车，第二天玩具汽车真的出现在他的床头…… 请续写这个故事，不少于 800 字，故事要有完整的情节和主题。
+#“寂静”“安静”“宁静” 这三个词在描述环境氛围时，语义和情感表达上有何不同？请分别用它们造三个句子，体现出这种差异。
+#有一幅画，画面中心是一个在城市街道上拉小提琴的街头艺人，周围有一些路人匆匆而过，有的人投以欣赏的目光，有的人则视而不见，路边的路灯散发着昏黄的光。请从色彩、构图、人物神态动作等方面分析这幅画所传达的情感和主题，并结合现实生活谈谈你的感受。
+#学校要组织一次户外拓展活动，有三个地点可供选择：森林公园、海边沙滩、山区营地。活动需要考虑交通便利性、安全性、活动项目多样性以及预算等因素。已知森林公园距离学校较近，交通便利，但活动项目相对单一；海边沙滩风景优美，活动项目丰富，但交通成本较高；山区营地活动项目独特，但安全性保障难度稍大且交通不便。学校预算有限，希望活动能让大多数学生满意。请分析每个地点的优缺点，并给出一个综合考虑后的最佳活动地点选择方案及理由。
+#中国的春节和西方的圣诞节在庆祝方式、文化内涵和象征意义上有哪些异同？随着全球化的发展，这两个节日在对方国家是如何被接受和融合的？请举例说明。
+#假设你身处一个未来世界，人类已经能够和动物进行简单的语言交流。描述一下你在这样一个世界里的一天生活，包括你与动物的互动、社会的新变化等，不少于 600 字。
+#“发挥”“发扬”“施展” 这三个词在与不同词语搭配时，有怎样的规律和区别？请分别用它们与 “才能”“精神”“优势” 搭配造三个句子，说明其正确用法。
+#分析工业革命对世界格局产生的深远影响，从政治、经济、社会和国际关系等方面阐述工业革命发生的原因以及它如何改变了当时的世界面貌。
+#为一款新推出的环保型智能家电产品创作一则广告文案，要求突出产品的环保特点、智能功能以及能为消费者带来的生活品质提升，文案字数在 300 字左右，语言生动有吸引力。
+#“她的笑容像阳光一样灿烂，照亮了整个房间。” 这句话运用了什么修辞手法？请再用这种修辞手法造三个不同的句子，分别描述人物的声音、性格和心情。
+#以 “量子力学基础与应用” 为主题，写一篇科普文章，向普通读者介绍量子力学的基本概念（如量子叠加、量子纠缠），并用简单易懂的例子解释这些概念，同时阐述量子力学在现代科技（如量子计算、量子通信）中的应用，字数在 1000 字左右。
+#在小说《红楼梦》中，林黛玉和薛宝钗性格迥异。从她们的言行举止、为人处世和对待爱情的态度等方面，分析两人性格的主要特点，并探讨造成她们性格差异的原因，字数不少于 800 字。
+#某传统实体服装店面临线上电商的冲击，销售额持续下滑。分析该服装店在当前市场环境下的优势和劣势，结合消费者购物习惯的变化，为其制定一套提升销售额的营销策略，包括线上线下融合的具体方案和措施。
+#设计一款以中国古代神话为背景的手机游戏，描述游戏的主要玩法、角色设定、关卡设计以及特色系统，让玩家能够通过游戏体验中国古代神话的魅力，字数在 600 字左右。
+#从板块运动、气候条件和人类活动等方面，分析喜马拉雅山脉的形成过程、对周边地区气候的影响，以及近年来人类活动对该地区生态环境造成的变化和应对措施。
+#在现代社会，人们常常面临孤独感。分析孤独感产生的原因，包括社会环境、人际关系和个人心理等因素，并提出一些缓解孤独感的有效方法和建议。
+#对比印象派和后印象派绘画的艺术风格，从色彩运用、笔触表现、构图方式和对现实的描绘手法等方面进行分析，各举一幅代表作品（如莫奈的《日出・印象》和梵高的《星月夜》）进行详细解读，阐述两种艺术风格的独特魅力和对后世艺术发展的影响。
+#随着 5G 技术的普及，预测未来 5 - 10 年在智能家居、远程办公、智能交通等领域可能会出现的重大变革和创新应用，并分析这些变化将如何改变人们的生活方式和社会结构。
+#以敦煌莫高窟为例，探讨文化遗产在保护过程中面临的自然和人为威胁，以及目前采取的保护措施和取得的成效。同时，思考如何在传承文化遗产的基础上，通过创新手段让更多人了解和欣赏它，促进文化遗产的可持续发展。
+#设计一款新型的多功能办公家具，阐述其设计理念，包括满足的办公需求、独特的功能特点、使用的环保材料以及外观设计风格，如何体现人性化设计和提高办公效率，字数在 500 字左右。
+#一个工厂生产两种产品 A 和 B，生产一件 A 产品需要 3 个工时和 5 个单位原材料，生产一件 B 产品需要 4 个工时和 2 个单位原材料。工厂每天的工时限制为 24 小时，原材料限制为 20 个单位。已知 A 产品每件利润为 8 元，B 产品每件利润为 6 元。问如何安排生产，才能使工厂每天获得最大利润？请列出数学模型并求解。
+#当前，许多学生面临学习压力过大的问题。分析造成学生学习压力大的原因，如教育体制、家长期望、社会竞争等因素，并从学校、家庭和社会层面提出缓解学生学习压力的具体措施和建议。
+#为推广地方特色美食，制定一个全面的推广方案，包括目标受众定位、线上线下推广渠道选择、举办美食节活动的策划以及与旅游产业结合的策略，以提高地方美食的知名度和影响力，吸引更多游客和消费者。
+#分析周杰伦的音乐风格特点，包括旋律、歌词、编曲以及融合的音乐元素等方面。根据他的音乐风格，为喜欢他的听众推荐三位其他风格相似的华语歌手，并简要说明推荐理由。
+#策划一次以 “绿色生活，从我做起” 为主题的社区环保活动，包括活动目的、活动时间和地点、活动内容（如垃圾分类宣传、环保手工制作、植树活动等）以及活动预算和人员安排，以提高社区居民的环保意识，促进社区的可持续发展。
+#评价汉武帝在中国历史上的功绩和过失，从政治、经济、军事、文化等方面进行分析。他的统治对后世有哪些启示，在当今社会的发展中，我们能从他的经历中汲取哪些经验教训？字数不少于 800 字。
+#设计一个集阅读、休闲、交流为一体的城市公共空间，描述空间的布局规划、装饰风格、设施配备以及如何营造舒适、宜人的氛围，吸引不同年龄段的人群前来使用，字数在 600 字左右。
+#In a small town, there are three shops: a bakery, a grocery store, and a pharmacy. The bakery opens at 8 am from Monday to Saturday and at 9 am on Sunday. The grocery store opens at 9 am every day except Wednesday when it opens at 10 am. The pharmacy opens at 10 am from Monday to Friday and at 9 am on weekends. A person wants to buy bread, milk, and medicine in one trip. He can only go shopping in the morning. On which days of the week can he do this?
+#Analyze the reasons why the Renaissance originated in Italy from aspects such as geographical location, economic development, cultural heritage, and political environment. Then discuss how the ideas of the Renaissance spread across Europe and influenced the development of art, literature, and science in different countries.
+#There was an old map that was said to lead to a hidden treasure. A young adventurer found this map in his grandfather's attic. He decided to follow the map and set off on his journey. On the first day of his journey, he arrived at a dense forest... Continue this story with at least 300 words. Make sure the story has an exciting plot, interesting characters, and a satisfying ending.
+#What are the differences between “raise”, “rise”, and “arise” in terms of meaning, usage, and grammar? Provide several examples to illustrate these differences clearly.
+#There is a picture. In the picture, there is a sailboat sailing on the ocean. The sky is blue with white clouds floating. Seagulls are flying around the boat. Some dolphins are jumping out of the water beside the boat. Analyze the mood and theme of this picture from aspects such as color, composition, and the actions of the elements in the picture. Then relate it to real - life experiences and share your thoughts.
+#A school is planning a field trip. There are three options: a science museum, a historical park, and a nature reserve. The science museum is close to the school and has a lot of interactive exhibits, but the tickets are relatively expensive. The historical park has a rich historical background and is free to enter, but the transportation is a bit inconvenient. The nature reserve offers a great opportunity for students to get close to nature, but there are limited guided tours. The school has a tight budget and wants to ensure that students can have a valuable learning experience. Analyze the advantages and disadvantages of each option and propose the best choice for the field trip along with your reasons.
+#Compare the Thanksgiving Day in the United States and the Mid - Autumn Festival in China in terms of celebration methods, cultural connotations, and symbolic meanings. With the development of globalization, how are these two festivals accepted and integrated in each other's countries? Give some examples to illustrate.
+#Suppose you live in a future world where people can travel through time. Describe a day in your life in this world, including your time - travel experiences, how time - travel has changed society, and any challenges or adventures you might encounter. Write at least 400 words.
+#What are the rules and differences when “make”, “do”, and “take” are collocated with different words? Use each of them to make three sentences by collocating with “a decision”, “homework”, and “a photo” respectively to show their correct usage.
+#Read a long passage about the application of blockchain technology in the financial industry. Extract the main application achievements of blockchain technology in areas such as payment systems, identity verification, and smart contracts. Then summarize the challenges and future development trends of blockchain technology in the financial application. Keep the summary within 300 words.
+#Analyze the far - reaching impact of the French Revolution on the political, social, and cultural aspects of Europe. Explain the reasons for the outbreak of the French Revolution from economic, social, and political perspectives, and how it changed the existing social order at that time.
+#Write an advertising copy for a new energy - efficient smart home device. Highlight its energy - saving features, smart functions, and how it can improve the quality of consumers' lives. The copy should be about 200 words long and be engaging and persuasive.
+#“The wind howled like a wild beast in the night.” What rhetorical device is used in this sentence? Use the same rhetorical device to make three different sentences to describe a person's voice, personality, and mood respectively.
+#Write a popular science article on the topic of “The Basics and Applications of Nanotechnology”. Introduce the basic concepts of nanotechnology (such as nanomaterials, nanosensors) to general readers, explain these concepts with simple and understandable examples, and elaborate on the applications of nanotechnology in modern fields like medicine, electronics, and environmental protection. The article should be about 800 words long.
+#In the novel “Pride and Prejudice”, Elizabeth Bennet and Darcy have distinct personalities. Analyze the main characteristics of their personalities from aspects such as their words, deeds, attitudes towards love, and ways of interacting with others. Then explore the reasons for the formation of their different personalities. Write no less than 600 words.
+#A traditional physical bookstore is facing the impact of online e - commerce, and its sales are continuously declining. Analyze the advantages and disadvantages of this bookstore in the current market environment, considering the changes in consumers' shopping habits. Propose a set of marketing strategies to increase its sales, including specific plans and measures for the integration of online and offline operations.
+#Design a mobile game set in a fantasy world. Describe the main gameplay, character settings, level design, and unique game systems. Explain how players can experience the charm of the fantasy world through the game. Write about 400 words.
+#Analyze the formation process of the Amazon Rainforest from aspects such as plate movement, climate conditions, and biological evolution. Discuss its influence on the global climate and biodiversity, and the challenges and countermeasures it faces due to human activities.
+#In modern society, many people often feel stressed. Analyze the reasons for stress, including factors such as work pressure, social relationships, and personal expectations. Then put forward some effective methods and suggestions to relieve stress from the perspectives of individuals, workplaces, and society.
+#Compare the art styles of Cubism and Surrealism. Analyze their differences in aspects such as shape representation, color use, composition, and the expression of ideas. Take one representative work of each style (such as Picasso's “Les Demoiselles d'Avignon” for Cubism and Dalí's “The Persistence of Memory” for Surrealism) to interpret in detail, and elaborate on the unique charm of these two art styles and their influence on the development of modern art.
+#With the popularization of artificial intelligence technology, predict the major changes and innovative applications that may occur in fields such as healthcare, education, and entertainment in the next 5 - 10 years. Analyze how these changes will transform people's lives and social structures.
+#Take the Pyramids in Egypt as an example. Discuss the natural and human - made threats faced by cultural heritage during the protection process, as well as the current protection measures and their effectiveness. Also, think about how to use innovative means to make more people understand and appreciate cultural heritage on the basis of inheritance, and promote the sustainable development of cultural heritage.
+#Design a new - type multifunctional sports equipment. Elaborate on its design concept, including the sports needs it meets, its unique functional features, the materials used, and its appearance design style. Explain how it reflects human - centered design and improves the efficiency of sports. Write about 300 words.
+#中国传统戏曲中的脸谱颜色各代表什么性格特点？请举例说明至少三种颜色及其对应的典型人物。
+#假设时光倒流至唐朝，你要为一场宫廷宴会策划文艺表演，涵盖舞蹈、音乐、杂技等节目，你会如何安排节目顺序以营造出高潮迭起的氛围？
+#如何从饮食文化的角度理解中国不同地域的气候差异和物产特点？请以粤菜、川菜、鲁菜为例详细阐述。
+#以 “梦想的翅膀” 为主题，创作一首现代诗，要求运用多种修辞手法，不少于 8 行。
+#分析金庸武侠小说中，郭靖和杨过这两个角色在性格塑造、成长经历和价值观形成上的差异，并探讨这些差异如何影响他们在小说中的命运走向。
+#如果要在城市中建造一座 “智慧公园”，你认为应该融入哪些先进的科技元素，以提升游客的体验和公园的管理效率？
+#阐述中国古代儒家、道家、法家思想在治国理政方面的核心观点，并分析在现代社会中这些思想的可借鉴之处。
+#从心理学角度分析，为什么人们在社交媒体上更倾向于展示自己美好的一面，这种行为对个人的自我认知和社交关系有何影响？
+#设计一个适合小学生的环保科普课程，包括课程目标、教学内容、教学方法和课后实践活动，让学生深入理解环保的重要性。
+#讲述一个发生在未来世界的爱情故事，故事背景设定在人类已经开始星际移民的时代，情节中要包含因星际距离和不同星球环境带来的挑战。
+#对比中国传统山水画和西方油画在构图、色彩运用和表达意境上的主要区别，各列举一幅代表作品进行详细分析。
+#假如你是一家老字号糕点店的传承人，面对市场竞争和消费者口味的变化，你会采取哪些创新策略来传承和发展店铺的传统糕点技艺与品牌？
+#解释成语 “滥竽充数”“邯郸学步”“东施效颦” 的含义，并结合现代社会现象说明它们的现实意义。
+#从经济学原理分析，为什么房价在一些城市持续上涨，政府可以采取哪些宏观调控措施来稳定房价？
+#为一场以 “绿色未来” 为主题的环保公益活动设计宣传海报，描述海报的整体布局、色彩搭配、主要元素和宣传标语，以吸引更多人关注环保问题。
+#分析《红楼梦》中王熙凤这一人物形象的复杂性，从她的管理才能、人际关系处理和性格缺陷等方面入手，探讨她在贾府兴衰中所起的作用。
+#In English literature, how did the Victorian era influence the themes and writing styles of novels? Analyze the works of Charles Dickens as an example.
+#Suppose you are a travel agent. Recommend a 10 - day European travel itinerary for a family with children, including destinations, attractions, and suitable accommodation. Explain why you choose each place.
+#How do different English - speaking countries (such as the UK, the US, Australia) vary in their use of idiomatic expressions? Provide at least five examples of idioms with different meanings or usages in these countries.
+#Write a short story in English with the title "The Mysterious Package". The story should have a clear plot, vivid characters, and an unexpected ending. The length should be about 300 words.
+#Analyze the impact of social media on the English language in terms of vocabulary expansion, language simplification, and the spread of new language trends. Provide specific examples.
+#In Western art history, compare the art movements of Impressionism and Expressionism. Discuss their differences in terms of artistic techniques, subject matter, and the emotions they aim to convey. Use representative artworks for illustration.
+#If you were to design an English - language learning app for beginners, what features would you include to make it engaging, effective, and user - friendly? Describe the app's functions and how they help with language learning.
+#Explain the cultural significance of traditional festivals in the UK, such as Christmas, Easter, and Bonfire Night. How are these festivals celebrated, and what values or traditions do they represent?
+#Write a letter in English to a famous English - language author, expressing your admiration for their work and asking three thoughtful questions about their writing process, inspiration, and the themes in their books.
+#Analyze the role of women in Shakespeare's plays. How are female characters portrayed in terms of their power, agency, and relationships with male characters? Use examples from at least three plays.
+#Suppose you are organizing an international business conference in an English - speaking country. Write a detailed plan that includes the conference schedule, keynote speakers, networking activities, and cultural events to make the conference a success.
+#How does English pronunciation vary between British English and American English? Focus on vowel sounds, consonant sounds, and word stress. Provide a list of words with different pronunciations in the two varieties.
+#In the context of global business, discuss the importance of cross - cultural communication in English. What are the common cultural misunderstandings that can occur in business negotiations, and how can they be avoided?
+#Create a set of instructions in English for making a traditional English dish, like fish and chips. Include a list of ingredients, step - by - step cooking process, and tips for a perfect result.
+#Analyze the plot structure and character development in the English novel "Pride and Prejudice". How do the events in the story lead to the growth and change of the main characters?
+#Write an opinion essay in English on whether English should be the global lingua franca. Present both the advantages and disadvantages, and conclude with your own stance.
+#In English grammar, explain the differences between the present perfect simple and the present perfect continuous tenses. Provide clear examples to illustrate when to use each tense.
+#請以「穿越時空回到古代成為一代名相」為主題，撰寫一篇 1000 字左右的故事。故事中需詳細描述你在古代所面臨的政治局面、施政理念與策略，以及如何運用現代知識與智慧化解難題，最終成就一番偉業，塑造出一個令人印象深刻的名相形象。
+
+
+
+
+
+
+
+
+
+
