@@ -427,6 +427,8 @@ class DeepseekV3Attention(torch.nn.Module):
             )
             query_pe, key_pe = apply_rotary_pos_emb(query_pe, key_pe, cos, sin)
             query[..., self.qk_nope_head_dim :] = query_pe
+            sin = None
+            cos = None
 
         key[..., : self.qk_nope_head_dim] = key_nope.reshape(-1, self.num_heads, self.qk_nope_head_dim)
         key[..., self.qk_nope_head_dim :] = key_pe
