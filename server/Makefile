@@ -15,7 +15,7 @@ unit-tests:
 gen-server:
 	# Compile protos
 	# pip install -U pip uv
-	pip install -r requirements_gen.txt
+	uv pip install -r requirements_gen.txt
 	mkdir text_generation_server/pb || true
 	python -m grpc_tools.protoc -I../proto/v3 --python_out=text_generation_server/pb \
 		--grpc_python_out=text_generation_server/pb --mypy_out=text_generation_server/pb ../proto/v3/generate.proto
@@ -30,8 +30,8 @@ gen-server-raw:
 	touch text_generation_server/pb/__init__.py
 
 install-server: gen-server
-	uv pip install -e ".[accelerate, compressed-tensors, quantize, peft, outlines]"
-
+	uv pip install -e ".[accelerate, compressed-tensors, quantize, peft]"
+	uv pip install outlines==0.0.34 --upgrade
 
 install: install-cuda
 	echo "Installed server"
