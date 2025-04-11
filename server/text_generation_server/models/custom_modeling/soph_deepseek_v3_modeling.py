@@ -385,8 +385,6 @@ class DeepseekV3Attention(torch.nn.Module):
         mask,
         attention_output,
     ):
-        torch_tpu.tpu.flush()
-
         seqlen = hidden_states.shape[0]
         self.update_buffer(seqlen, hidden_states.device)
 
@@ -464,7 +462,6 @@ class DeepseekV3Attention(torch.nn.Module):
         if self.process_group.size() > 1:
             torch.distributed.all_reduce(attention_output[3], group=self.process_group)
 
-        torch_tpu.tpu.flush()
         return attention_output[3]
 
 class DeepseekV3MLP(nn.Module):
