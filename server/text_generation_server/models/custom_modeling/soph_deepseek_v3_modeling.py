@@ -546,16 +546,17 @@ class DeepseekV3Attention(torch.nn.Module):
             cos = None
 
             # store kv-cache and pe-cache for decode
-            start_pos = 0
-            key_pe_itl = key_pe[:, 0].view(seqlen, 2, self.qk_rope_head_dim // 2).transpose(1, 2).reshape(seqlen, -1)
-            cache_lengths = input_lengths.cpu()
-            for b in range(batch):
-              cache_len = cache_lengths[b].item()
-              if cache_len > self.kv_cache.shape[1]:
-                    raise ValueError(f"Cache length {cache_len} exceeds buffer size")
-              self.kv_cache[b:b+1, :cache_len] = normed_lkv_nope[start_pos : start_pos + cache_len, :]
-              self.pe_cache[b:b+1, :cache_len] = key_pe_itl[start_pos : start_pos + cache_len]
-              start_pos += cache_len
+            if cu_seqlen_prefill is not None:
+                start_pos = 0
+                key_pe_itl = key_pe[:, 0].view(seqlen, 2, self.qk_rope_head_dim // 2).transpose(1, 2).reshape(seqlen, -1)
+                cache_lengths = input_lengths.cpu()
+                for b in range(batch):
+                    cache_len = cache_lengths[b].item()
+                    if cache_len > self.kv_cache.shape[1]:
+                            raise ValueError(f"Cache length {cache_len} exceeds buffer size")
+                    self.kv_cache[b:b+1, :cache_len] = normed_lkv_nope[start_pos : start_pos + cache_len, :]
+                    self.pe_cache[b:b+1, :cache_len] = key_pe_itl[start_pos : start_pos + cache_len]
+                    start_pos += cache_len
 
         key[..., : self.qk_nope_head_dim] = key_nope.reshape(-1, self.num_heads, self.qk_nope_head_dim)
         key[..., self.qk_nope_head_dim :] = key_pe
