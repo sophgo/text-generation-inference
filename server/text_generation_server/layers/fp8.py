@@ -445,7 +445,7 @@ def weight_dequant(x: torch.Tensor, s: torch.Tensor, block_size: int = 128) -> t
 
     random_large_tensors = os.getenv('RANDOM_WEIGHTS')
     if random_large_tensors:
-        return torch.empty((M, N), dtype=torch.bfloat16, device=x.device)
+        return torch.empty((M, N), dtype=s.dtype, device=x.device)
 
     m, n = [(i + block_size - 1) // block_size for i in x.size()]
 
@@ -458,8 +458,8 @@ def weight_dequant(x: torch.Tensor, s: torch.Tensor, block_size: int = 128) -> t
     if pad:
         x = F.pad(x, pad)
 
-    bf16_x = x.view(m, block_size, n, block_size).permute(1, 3, 0, 2).to(torch.bfloat16)
-    out = (bf16_x * s).permute(2, 0, 3, 1)
+    converted_x = x.view(m, block_size, n, block_size).to(s.dtype)
+    out = (converted_x * s.view(m, 1, n, 1))
 
     if pad:
         return out.reshape(m * block_size, n * block_size)[:M, :N]
@@ -482,7 +482,7 @@ class SophFp8Linear(torch.nn.Module):
         super().__init__()
         default_device = qweight.device
         self.weight = weight_dequant(
-            qweight.to('cpu', dtype=torch.bfloat16),
+            qweight.to('cpu', dtype=scale.dtype),
             scale.to('cpu')).to(default_device)
 
     @classmethod
