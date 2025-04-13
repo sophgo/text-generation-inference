@@ -2209,6 +2209,7 @@ class FlashCausalLM(Model):
         accepted_ids = accepted_ids.cpu()
         cu_accepted_ids = accepted_ids.new_zeros(accepted_ids.shape[0] + 1, device='cpu')
         torch.cumsum(accepted_ids, dim=0, out=cu_accepted_ids[1:])
+        cu_accepted_ids = cu_accepted_ids.to(next_input_ids.device)
         if current_prefilling_mask[0]:
             cumulative_length = 0
             for i, (
