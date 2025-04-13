@@ -1,6 +1,6 @@
 #!/bin/bash
 
-TORCH_TPU_TOP=$(pip show torch_tpu | grep Location | cut -d " " -f 2)/torch_tpu/
+TORCH_TPU_TOP=$(uv pip show torch_tpu | grep Location | cut -d " " -f 2)/torch_tpu/
 RUNTIME_TOP="/opt/tpuv7/tpuv7-current"
 
 # export LD_LIBRARY_PATH=${TORCH_TPU_TOP}/lib:$LD_LIBRARY_PATH

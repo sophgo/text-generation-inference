@@ -1,63 +1,55 @@
-FROM ghcr.io/huggingface/text-generation-inference:3.1.0 as builder
+FROM ghcr.io/huggingface/text-generation-inference:3.1.0 AS builder
 
 # soph run
-FROM ubuntu:22.04 as base
+FROM ubuntu:22.04 AS base
 
 ARG PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
 
-# Text Generation Inference base env
-ENV HUGGINGFACE_HUB_CACHE=/data \
+# Install development tools and dependencies
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends curl pandoc ca-certificates \
+    && apt-get auto-remove \
+    && rm -rf /var/lib/apt/lists/*
+
+# Python related
+ENV VIRTUAL_ENV=/usr/src/.venv/ \
+    PATH=$PATH:/usr/src/.venv/bin/:/root/.local/bin/ \
+    LD_LIBRARY_PATH=/root/.local/share/uv/python/cpython-3.11.11-linux-x86_64-gnu/lib/
+
+# Script to install uv & create python venv
+RUN curl -LsSf https://astral.sh/uv/install.sh | sh \
+    && uv python install 3.11.11 \
+    && uv venv /usr/src/.venv
+
+# TGI related
+ENV HF_HOME=/data \
     HF_HUB_ENABLE_HF_TRANSFER=1 \
-    PORT=80
+    PORT=80 \
+    PYTHONPATH=/usr/src/server/
 
-# soph envs
-# ENV TPUTRAIN_CORE_NUM=1 \
-#     DEVICE=SOPHTPU \
-#     DEBUG_MODE=OFF \
-#     DEBUG_HIDDEN_LAYERS=1 \
-#     CMODEL_FAST_EXEC=1
-
-# TODO rmsnorm onednn bug
-# ENV CMODEL_FAST_EXEC=1
-
-ENV LD_LIBRARY_PATH=/opt/lib:/opt/tpuv7/tpuv7-current/lib:$LD_LIBRARY_PATH
-ENV ATTENTION=paged
-ENV PREFIX_CACHING=0
+# Model related
+ENV ATTENTION=paged \
+    PREFIX_CACHING=0
 
 WORKDIR /usr/src
 
 COPY proto proto
 COPY server server
-COPY models /data
 
-# python env
-RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends make python3.10 python3-pip libomp-dev libgomp1 jq pandoc \
- && update-alternatives --install /usr/bin/python python /usr/bin/python3.10 1 \
- && update-alternatives --install /usr/bin/pip pip /usr/bin/pip3 1 \
- && apt-get auto-remove \
- && rm -rf /var/lib/apt/lists/*
+# Install text-generation-server & depends
+RUN cd server \
+    && uv pip install -e . --no-cache-dir --index-url ${PIP_INDEX_URL} \
+    && uv pip install -r requirements_sophgo.txt --no-cache-dir --index-url ${PIP_INDEX_URL}
 
-# copy bins
+# Copy TGI bins
 COPY --from=builder /usr/local/bin/text-generation-* /usr/local/bin/
-
-# compile TGI
-RUN cd server && \
-    pip install -U pip uv && \
-    uv sync --frozen --no-install-project && \
-    . ./.venv/bin/activate && \
-    pwd > .venv/lib/python3.10/site-packages/text_generation_server.pth && \
-    echo source /usr/src/server/.venv/bin/activate >> /root/.bashrc && \
-    uv pip install -r requirements_sophgo.txt --no-cache-dir --index-url ${PIP_INDEX_URL} && \
-    mkdir -p /opt/lib && \
-    find "$(python -c "import site; print(site.getsitepackages()[0])")/torch/lib/" -name libgomp*.so.1 -exec sh -c 'ln -sf "$(find / -name libomp.so -print -quit)" "/opt/lib/$(basename {})"' \;
 
 # extract Sophon related packages
 COPY third-party third-party
 
-RUN cd server && . ./.venv/bin/activate && cd ../third-party \
+RUN cd third-party \
  && tar -xzvf torch-tpu*.tar.gz \
  && uv pip install ./dist/torch_tpu*.whl \
- && apt install ./tpuv7-runtime-emulator-onednn_*_amd64.deb \
+ && dpkg -i ./tpuv7-runtime-emulator*_amd64.deb \
  && rm -rf *
 
 RUN chmod +x server/soph_entrypoint.sh
