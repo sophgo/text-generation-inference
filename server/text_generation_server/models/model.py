@@ -80,7 +80,7 @@ class Model(ABC):
             )
             support_chunking = False
         if (
-            ATTENTION not in ["flashinfer", "flashdecoding", "flashdecoding-ipex"]
+            ATTENTION not in ["flashinfer", "flashdecoding", "flashdecoding-ipex", "paged"]
             and support_chunking
         ):
             log_master(

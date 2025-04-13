@@ -36,6 +36,7 @@ from text_generation_server.models import Model
 from text_generation_server.utils.log import log_master
 from text_generation_server.utils.prefill_chunking import (
     get_support_chunking,
+    set_max_prefill_tokens,
     get_max_prefill_tokens,
 )
 from text_generation_server.utils.tokens import batch_top_tokens
@@ -804,9 +805,10 @@ class FlashCausalLMBatch(Batch):
         all_input_ids_tensor = batches[0].all_input_ids_tensor.new_zeros(
             (total_batch_size, max_length)
         )
-        top_n_tokens_tensor = batches[0].top_n_tokens_tensor.new_zeros(
-            total_batch_size,
-        )
+        # top_n_tokens_tensor = batches[0].top_n_tokens_tensor.new_zeros(
+        #     total_batch_size,
+        # )
+        top_n_tokens_tensor = None
 
         block_tables = []
         cache_lengths = []
@@ -844,7 +846,7 @@ class FlashCausalLMBatch(Batch):
             end_index = cumulative_batch_size + len(batch)
 
             # Copy tensors (GPU)
-            top_n_tokens_tensor[start_index:end_index] = batch.top_n_tokens_tensor
+            # top_n_tokens_tensor[start_index:end_index] = batch.top_n_tokens_tensor
             all_input_ids_tensor[
                 start_index:end_index, : batch.all_input_ids_tensor.shape[1]
             ] = batch.all_input_ids_tensor[:, :max_length]
@@ -1241,6 +1243,32 @@ ADAPTER_LAYERS = [
 ]
 ROW_PARALLEL = {"o_proj", "down_proj", "lm_head"}
 
+dumped_idx = 0
+import os
+def tensor_dump_output_hook(module: torch.nn.Module, input, output):
+    layer_idx = int(os.getenv("LAYER_IDX", "0"))
+    token_idx = int(os.getenv("TOKEN_IDX", "0"))
+    global dumped_idx
+    if True or (token_idx in [6,7]) and (layer_idx in [0,1,2,4,8,79]):
+        print(f"id: {dumped_idx} {module.__class__.__name__}")
+        path = f'{soph_config.TENSOR_DUMP_PATH}/{os.getenv("RANK", "0")}/{"tpu" if soph_config.USE_SOPHTPU else "gpu"}'
+        os.makedirs(path, exist_ok=True)
+        output_file_name = f'{dumped_idx}_{token_idx}_{layer_idx}_{module.__class__.__name__}_output.pth'
+        torch.save(output, os.path.join(path, output_file_name))
+    dumped_idx += 1
+
+def tensor_dump_input_hook(module: torch.nn.Module, input):
+    layer_idx = int(os.getenv("LAYER_IDX", "0"))
+    token_idx = int(os.getenv("TOKEN_IDX", "0"))
+    global dumped_idx
+    if True or (token_idx in [6,7]) and (layer_idx in [0,1,2,4,8,79]):
+        print(f"id: {dumped_idx} {module.__class__.__name__}")
+        path = f'{soph_config.TENSOR_DUMP_PATH}/{os.getenv("RANK", "0")}/{"tpu" if soph_config.USE_SOPHTPU else "gpu"}'
+        os.makedirs(path, exist_ok=True)
+        input_file_name = f'{dumped_idx}_{token_idx}_{layer_idx}_{module.__class__.__name__}_input.pth'
+        torch.save(input, os.path.join(path, input_file_name))
+    dumped_idx += 1
+
 
 class FlashCausalLM(Model):
     def __init__(
@@ -1265,6 +1293,7 @@ class FlashCausalLM(Model):
         kv_cache_dtype: Optional[torch.dtype] = None,
         support_chunking: bool = True,
     ):
+        self.quantize = quantize
         if SYSTEM == "sophtpu":
             self.process_group, rank, world_size, device_map = initialize_torch_distributed_sophon()
         else:
@@ -1313,18 +1342,21 @@ class FlashCausalLM(Model):
 
         torch.distributed.barrier(group=self.process_group)
 
-        weights_loader = get_loader(quantize, model_id, revision)
-        filenames = weight_files(model_id, revision=revision, extension=".safetensors")
-        weights = Weights(
-            filenames,
-            device,
-            dtype,
-            process_group=self.process_group,
-            aliases=aliases,
-            weights_loader=weights_loader,
-        )
+        if soph_config.USE_DUMMY_DATA:
+            assert False and "Not implememted yet."
+        else:
+            weights_loader = get_loader(quantize, model_id, revision)
+            filenames = weight_files(model_id, revision=revision, extension=".safetensors")
+            weights = Weights(
+                filenames,
+                device,
+                dtype,
+                process_group=self.process_group,
+                aliases=aliases,
+                weights_loader=weights_loader,
+            )
 
-        prefix = None
+        prefix = ""
         model = model_class(prefix, config, weights)
         if soph_config.TENSOR_DUMP:
             model.apply(lambda x: x.register_forward_hook(tensor_dump_output_hook))
@@ -1578,10 +1610,27 @@ class FlashCausalLM(Model):
         max_total_tokens: Optional[int],
     ):
         # The warmup batch is the biggest batch we could ever receive
-        self.kv_cache = []
         if SYSTEM == 'sophtpu':
             num_blocks = soph_config.KVCACHE_BLOCKS
             logger.debug(f"Warmup on Soph TPU. num_blocks is set as {num_blocks}")
+            if max_total_tokens is None:
+                if get_support_chunking():
+                    model_max_length = self.tokenizer.model_max_length
+                    max_position_embeddings = getattr(
+                        self.config, "max_position_embeddings", model_max_length
+                    )
+                    max_total_tokens = min(
+                        num_blocks * BLOCK_SIZE, model_max_length, max_position_embeddings
+                    )
+                else:
+                    # max_total_tokens = sum(batch.cache_lengths)
+                    max_total_tokens = soph_config.MAX_TOTAL_TOKENS
+
+            if max_input_tokens is None:
+                max_input_tokens = max_total_tokens - 1
+
+            self.kv_cache = []
+            empty_cache()
             self.init_kv_cache(
                 num_blocks,
                 self.num_layers,
@@ -1590,10 +1639,9 @@ class FlashCausalLM(Model):
                 self.kv_cache_dtype,
                 self.device,
             )
-            return int(num_blocks * BLOCK_SIZE)
-
-        empty_cache()
-
+            assert max_input_tokens is not None
+            assert max_total_tokens is not None
+            return int(num_blocks * BLOCK_SIZE), max_input_tokens, max_total_tokens
         # Inspired by the original implementation in [vllm](https://github.com/vllm-project/vllm)
         # Calculate the number of blocks that can be allocated with the free memory
         dtype_size = torch.tensor([], dtype=self.kv_cache_dtype).element_size()
@@ -1933,7 +1981,7 @@ class FlashCausalLM(Model):
                     max_q=batch.max_input_length,
                     max_k=batch.max_current_length,
                 )
-  
+
                 logits, speculative_logits = self.model.forward(
                     input_ids=input_ids,
                     position_ids=position_ids,
@@ -2068,6 +2116,9 @@ class FlashCausalLM(Model):
                 # We remove (len(batch) - 1) to always have enough space for at least a single decode
                 # for the remaining requests -1 because the first request does not need to be removed from the budget
                 # (ex: you have one request in the batch, you want it to take the full budget not budget -1)
+                if SYSTEM == 'sophtpu' and get_max_prefill_tokens() is None:
+                    MAX_PREFILL_TOKENS = soph_config.MAX_PREFILL_TOKENS
+                    set_max_prefill_tokens(MAX_PREFILL_TOKENS)
                 batch_budget = get_max_prefill_tokens() - (len(batch) - 1)
                 # We reverse to prioritize older requests
                 # zip() is not reversible so reverse the underlying lists instead
@@ -2236,7 +2287,7 @@ class FlashCausalLM(Model):
             accepted_ids = accepted_ids.cpu()
             batch.cache_lengths_tensor += batch.input_lengths_tensor + accepted_ids - 1
             batch.input_lengths_tensor = torch.ones_like(batch.input_lengths_tensor)
-        
+
         if prefill and prefill_logprobs:
             # Get prefill logprobs
             prefill_logprobs_tensor = torch.log_softmax(out, -1)

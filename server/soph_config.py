@@ -20,6 +20,9 @@ ENABLE_PROFILE = int(os.getenv("ENABLE_PROFILE", "0"))
 PROFILE_BOOK_KEEPING = int(os.getenv("PROFILE_BOOK_KEEPING", "1"))
 PROFILE_DECODE_ONLY = int(os.getenv("PROFILE_DECODE_ONLY", "1"))
 
+MAX_TOTAL_TOKENS = int(os.getenv('MAX_TOTAL_TOKENS', '4046'))
+MAX_PREFILL_TOKENS = int(os.getenv('MAX_PREFILL_TOKENS', '4096'))
+
 RANK = int(os.getenv("RANK", "0"))
 WORLD_SIZE = int(os.getenv("WORLD_SIZE", "1"))
 
