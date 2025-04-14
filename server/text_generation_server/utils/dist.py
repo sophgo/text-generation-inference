@@ -122,7 +122,7 @@ def initialize_torch_distributed_sophon():
     if WORLD_SIZE == 1:
         return FakeGroup(RANK, WORLD_SIZE), RANK, WORLD_SIZE, options.chip_map
     else:
-        set_rank_affinity()
+        #set_rank_affinity()
         if os.getenv("DEBUG", None) == "1":
             return FakeGroup(RANK, WORLD_SIZE), RANK, WORLD_SIZE, options.chip_map
 
