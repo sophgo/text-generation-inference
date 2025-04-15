@@ -152,7 +152,7 @@ CHAT_WRAPPER.update({model: deepseek_chat_wrapper for model in deepseek_models})
 
 llama_wrapper_token = 27
 qwen_wrapper_token = 19
-deepseek_wrapper_token = 9
+deepseek_wrapper_token = 3
 CHAT_WRAPPER_TOKEN_NUM = {model: llama_wrapper_token for model in llama_models}
 CHAT_WRAPPER_TOKEN_NUM.update({model: qwen_wrapper_token for model in qwen_models})
 CHAT_WRAPPER_TOKEN_NUM.update({model: deepseek_wrapper_token for model in deepseek_models})
@@ -163,15 +163,17 @@ def defatult_multi_batch_pb(num_request, mode="chat"):
             questions = [line.strip() for line in f.readlines() if line.strip() and not line.startswith('#')]
         if len(questions) < num_request:
             logging.error(f'Size mismatch: The number of questions is {len(questions)}, which is smaller than {num_request}.')
+        question_length = [int(line.strip()) for line in open("questions_length.txt")]
     else:
         questions = [
             "What is Deep Learning?",
             # "What is TPU?",
             # "Consider a scenario where an autonomous vehicle must make an ethical decision between two unavoidable outcomes: saving the passengers inside the vehicle or protecting pedestrians. Discuss how a large language model (LLM) could be integrated into the vehicle's decision-making system to assist with ethical considerations. What are the potential benefits and limitations of relying on an LLM for such critical decisions?",
         ] * num_request
+        question_length = [5] * num_request
 
     if mode == "chat":
-        questions = [CHAT_WRAPPER[args.model](". " * max(0, CONTEXT_LEN - 5 - CHAT_WRAPPER_TOKEN_NUM[args.model]) + question) for question in questions]
+        questions = [CHAT_WRAPPER[args.model](question + ". " * max(0, CONTEXT_LEN - qlen - CHAT_WRAPPER_TOKEN_NUM[args.model])) for qlen, question in zip(question_length, questions)]
     elif mode == "generation":
         questions = [". " * max(0, CONTEXT_LEN - 5) + question for question in questions]
     PRINT_LEN = 1024
@@ -262,6 +264,7 @@ def test_whole_model(
         logger.warning(
             f"FTL: {time_list[0] / 1000**2:.1f}ms, TPS: {batches / np.mean(time_list[1:]) * 1000**3:.1f}"
         )
+        logger.warning(f'TTFT: {time_list[0] /1000**3:.3f}s, TPOT: {np.mean(time_list[1:]) /1000**3:.3f}s, Throughput: {batches / np.mean(time_list[1:]) *1000**3:.1f}, TPS: {1/ np.mean(time_list[1:]) *1000**3:.1f}')
 
         del cache_manager
         logger.info(f"-----------------------------")
