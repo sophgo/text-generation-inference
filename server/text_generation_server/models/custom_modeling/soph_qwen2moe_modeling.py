@@ -276,19 +276,19 @@ class FlashQwen2moeAttention(torch.nn.Module):
         kv_view = lambda x : x.view(-1, self.num_key_value_heads, self.head_size)
         key = kv_view(key)
         value = kv_view(value)
-        block_size = kv_cache[1].shape[1]
+        block_size = kv_cache.value.shape[1]
         if cu_seqlen_prefill is not None:
             # prefill
             save_slots = block_tables
             fetch_slots = None
-            torch.ops.my_ops.llama_attention(attn_output[1], query, key, value, kv_cache[0], kv_cache[1],
+            torch.ops.my_ops.llama_attention(attn_output[1], query, key, value, kv_cache.key, kv_cache.value,
                                               cos, sin, input_lengths, save_slots, fetch_slots, mask,
                                               block_tables.size(1), max_s, block_size, self.softmax_scale, 2)
         else :
             # decode
             save_slots = slots.unsqueeze(1)
             fetch_slots = block_tables
-            torch.ops.my_ops.llama_attention(attn_output[1], query, key, value, kv_cache[0], kv_cache[1],
+            torch.ops.my_ops.llama_attention(attn_output[1], query, key, value, kv_cache.key, kv_cache.value,
                                              cos, sin, input_lengths, save_slots, fetch_slots, mask,
                                              block_tables.size(1), max_s, block_size, self.softmax_scale, 3)
         if self.quantized and cu_seqlen_prefill is not None:
@@ -706,15 +706,14 @@ class Qwen2moeForCausalLM(torch.nn.Module):
         kv_cache: List[Tuple[torch.Tensor, torch.Tensor]],
         block_tables: torch.Tensor,
         slots: torch.Tensor,
-        input_lengths: torch.Tensor,
+        seqlen: torch.Tensor,
         max_s: int,
         prefill_cache_indices: Optional[torch.Tensor] = None,
         lm_head_indices: Optional[torch.Tensor] = None,
         adapter_data: Optional[torch.Tensor] = None,
     ) -> torch.Tensor:
-        if input_ids.dtype != torch.int32:
-            input_ids = input_ids.to(torch.int32)
-        input_lengths = input_lengths.input_lengths if isinstance(input_lengths, Seqlen) else input_lengths
+        input_lengths = seqlen.all_input_lengths if isinstance(seqlen, Seqlen) else seqlen
+
         inputs_embeds = self.embed_tokens(input_ids)
         hidden_states = self.model(
             inputs_embeds,
