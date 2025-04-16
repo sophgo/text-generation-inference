@@ -197,7 +197,7 @@ class MoEGate(nn.Module):
     def forward(self, hidden_states):
         logits = torch.nn.functional.linear(hidden_states, self.weight)
         return logits
-    
+
 
 class SophLlamaRMSNorm(nn.Module):
     def __init__(self, prefix, weights, eps=1e-6):
@@ -294,8 +294,13 @@ class DeepseekV3Attention(torch.nn.Module):
                 bias=config.attention_bias,
             )
 
+            # load q-b fp8 weights and f16 scales, with parallel
+            assert config.attention_bias is False
+            self.q_b_weight = weights.get_weights_col(f"{prefix}.q_b_proj")
+
             # Deinterleave query PE AoT
-            w = self.q_b_proj.linear.weight.reshape(self.num_heads, self.head_size, -1)
+            self.q_b_reordered = self.q_b_proj.linear.weight.clone()
+            w = self.q_b_reordered.reshape(self.num_heads, self.head_size, -1)
             w_pe = w[:, self.qk_nope_head_dim:, :].reshape(self.num_heads, self.qk_rope_head_dim // 2, 2, -1)
             w[:, self.qk_nope_head_dim:, :] = w_pe.transpose(1, 2).reshape(
                 self.num_heads, self.qk_rope_head_dim, -1)
@@ -312,11 +317,11 @@ class DeepseekV3Attention(torch.nn.Module):
             self.kv_a_proj_with_mqa.weight, [self.kv_lora_rank, self.qk_rope_head_dim], dim=0)
 
         # Deinterleave key PE AoT
-        self.kv_a_proj_weight_pe = self.kv_a_proj_weight_pe
-        self.kv_a_proj_weight_pe = self.kv_a_proj_weight_pe.reshape(
+        self.kv_a_proj_weight_pe_reordered = self.kv_a_proj_weight_pe.clone()
+        self.kv_a_proj_weight_pe_reordered = self.kv_a_proj_weight_pe_reordered.reshape(
             self.qk_rope_head_dim // 2, 2, -1).transpose(0, 1).reshape(
             self.qk_rope_head_dim, -1)
-        self.kv_a_proj_weight_pe = self.kv_a_proj_weight_pe.repeat(self.num_heads, 1)
+        self.kv_a_proj_weight_pe_reordered = self.kv_a_proj_weight_pe_reordered.repeat(self.num_heads, 1)
 
         self.kv_scales = get_kv_scales(weights, f"{prefix}")
 
@@ -335,6 +340,11 @@ class DeepseekV3Attention(torch.nn.Module):
                 self.kv_b_proj.linear.weight.reshape(self.num_heads, -1, self.kv_lora_rank),
                 [self.qk_nope_head_dim, self.value_head_size], dim=1)]
 
+        # load kv-a fp8 weights and f16 scales, no parallel
+        self.kv_a_weight_with_mqa = get_linear_weight(weights, f"{prefix}.kv_a_proj_with_mqa")
+        # load kv-b fp8 weights and f16 scales, with parallel
+        self.kv_b_weight = weights.get_weights_col(f"{prefix}.kv_b_proj")
+
         self.o_proj_weight = weights.get_weights_row(prefix=f"{prefix}.o_proj")
         self.num_groups = self.num_heads // self.num_key_value_heads
         self.kv_head_mapping = torch.arange(
@@ -343,6 +353,11 @@ class DeepseekV3Attention(torch.nn.Module):
         self.quantized = config.quantize
 
         self.max_seq_len = 0
+
+        # register kv-cache buffer and pe-cache buffer, {batch, seqlen, kv_lora_rank}
+        self.max_cache_size = 8192
+        self.kv_cache = None
+        self.pe_cache = None
 
     def update_buffer(self, seqlen, device):
         if seqlen <= self.max_seq_len:
@@ -359,10 +374,96 @@ class DeepseekV3Attention(torch.nn.Module):
         self.normed_lkv_nope = torch.empty(self.max_seq_len, self.kv_lora_rank, **opts)
         self.key_pe = torch.empty(self.max_seq_len, self.num_heads * self.qk_rope_head_dim, **opts)
         self.key_nope = torch.empty(self.max_seq_len, self.num_heads * self.qk_nope_head_dim, **opts)
+        self.lkv = torch.empty(self.max_seq_len, self.kv_lora_rank + self.qk_rope_head_dim, **opts)
+        self.key_pe_nontile = torch.empty(self.max_seq_len, self.qk_rope_head_dim, **opts)
 
         self.value = torch.empty(self.max_seq_len, self.num_heads * self.value_head_size, **opts)
         self.paded_value = torch.zeros(
             self.max_seq_len, self.num_heads, self.head_size, device=device).to(**opts)
+
+    def decode(
+        self,
+        hidden_states: torch.Tensor,
+        cos: torch.Tensor,
+        sin: torch.Tensor,
+        cu_seqlen_prefill: torch.Tensor,
+        kv_cache: KVCache,
+        block_tables: torch.Tensor,
+        slots: torch.Tensor,
+        input_lengths,
+        max_s: int,
+        mask,
+        attention_output,
+    ):
+        seqlen = hidden_states.shape[0]
+        lquery = self.lquery[:seqlen]
+        normed_lquery = self.normed_lquery[:seqlen]
+        lkv = self.lkv[:seqlen]
+        normed_lkv_nope = self.normed_lkv_nope[:seqlen]
+
+        lkv_nope = self.lkv_nope[:seqlen]
+        normed_lkv_nope = self.normed_lkv_nope[:seqlen]
+        key_pe = self.key_pe_nontile[:seqlen]
+
+        if self.q_lora_rank is None:
+            query = self.q_proj(hidden_states)
+        else:
+            torch.ops.my_ops.mm_w8a16_dq_forward(
+                hidden_states,
+                *self.q_a_proj_weight,
+                lquery,
+                self.weight_block_size)
+            self.q_a_layernorm(normed_lquery, lquery)
+            query = normed_lquery
+
+        # kv-compress and k-pe
+        torch.ops.my_ops.mm_w8a16_dq_forward(
+            hidden_states,
+            *self.kv_a_weight_with_mqa,
+            lkv,
+            self.weight_block_size)
+        lkv_nope.copy_(lkv[:, :self.kv_lora_rank])
+        key_pe.copy_(lkv[:, self.kv_lora_rank:])
+        self.kv_a_layernorm(normed_lkv_nope, lkv_nope)
+
+        torch.ops.my_ops.latent_attention_fp8(
+            attention_output[2],
+            query,
+            normed_lkv_nope,
+            key_pe,
+            self.q_b_weight.weight,
+            self.kv_b_weight.weight,
+            self.kv_cache,
+            self.pe_cache,
+            cos,
+            sin,
+            self.q_b_weight.weight_scale,
+            self.kv_b_weight.weight_scale,
+            mask,
+            input_lengths - 1,
+            self.num_heads,
+            self.q_lora_rank,
+            self.kv_lora_rank,
+            self.qk_nope_head_dim,
+            self.qk_rope_head_dim,
+            self.value_head_size,
+            max_s,
+            self.weight_block_size,
+            self.kv_cache.shape[1],
+            self.softmax_scale,
+            1)
+
+        # output proj
+        torch.ops.my_ops.mm_w8a16_dq_forward(
+            attention_output[2].reshape(-1, self.num_heads * self.value_head_size),
+            self.o_proj_weight.weight,
+            self.o_proj_weight.weight_scale,
+            attention_output[3],
+            self.weight_block_size)
+
+        if self.process_group.size() > 1:
+            torch.distributed.all_reduce(attention_output[3], group=self.process_group)
+        return attention_output[3]
 
     def forward(
         self,
@@ -381,6 +482,14 @@ class DeepseekV3Attention(torch.nn.Module):
         seqlen = hidden_states.shape[0]
         self.update_buffer(seqlen, hidden_states.device)
 
+        # register kv-cache buffer and pe-cache buffer, {batch, seqlen, kv_lora_rank}
+        batch = input_lengths.shape[0]
+        if self.kv_cache is None:
+            self.kv_cache = torch.empty(batch, self.max_cache_size, self.kv_lora_rank,
+                                        device=hidden_states.device, dtype=hidden_states.dtype)
+            self.pe_cache = torch.empty(batch, self.max_cache_size, self.qk_rope_head_dim,
+                                        device=hidden_states.device, dtype=hidden_states.dtype)
+
         lquery = self.lquery[:seqlen]
         normed_lquery = self.normed_lquery[:seqlen]
         query = self.query[:seqlen]
@@ -392,6 +501,20 @@ class DeepseekV3Attention(torch.nn.Module):
         value = self.value[:seqlen]
         paded_value = self.paded_value[:seqlen]
 
+        # if cu_seqlen_prefill is None:
+        #     return self.decode(
+        #         hidden_states,
+        #         cos,
+        #         sin,
+        #         cu_seqlen_prefill,
+        #         kv_cache,
+        #         block_tables,
+        #         slots,
+        #         input_lengths,
+        #         max_s,
+        #         mask,
+        #         attention_output)
+
         if self.q_lora_rank is None:
             query = self.q_proj(hidden_states)
         else:
@@ -399,14 +522,13 @@ class DeepseekV3Attention(torch.nn.Module):
                 hidden_states, *self.q_a_proj_weight, lquery,
                 self.weight_block_size)
             self.q_a_layernorm(normed_lquery, lquery)
-            torch.matmul(normed_lquery, self.q_b_proj.linear.weight.T, out=query)
+            torch.matmul(normed_lquery, self.q_b_reordered.T, out=query)
 
         query = query.view(-1, self.num_heads, self.head_size)
 
         torch.matmul(hidden_states, self.kv_a_proj_weight_nope.T, out=lkv_nope)
         self.kv_a_layernorm(normed_lkv_nope, lkv_nope)
-
-        torch.matmul(hidden_states, self.kv_a_proj_weight_pe.T, out=key_pe)
+        torch.matmul(hidden_states, self.kv_a_proj_weight_pe_reordered.T, out=key_pe)
 
         torch.matmul(normed_lkv_nope, self.kv_b_proj_k_weight.T, out=key_nope)
         torch.matmul(normed_lkv_nope, self.kv_b_proj_v_weight.T, out=value)
@@ -422,6 +544,18 @@ class DeepseekV3Attention(torch.nn.Module):
             query[..., self.qk_nope_head_dim :] = query_pe
             sin = None
             cos = None
+
+            # store kv-cache and pe-cache for decode
+            start_pos = 0
+            key_pe_itl = key_pe[:, 0].view(seqlen, 2, self.qk_rope_head_dim // 2).transpose(1, 2).reshape(seqlen, -1)
+            cache_lengths = input_lengths.cpu()
+            for b in range(batch):
+              cache_len = cache_lengths[b].item()
+              if cache_len > self.kv_cache.shape[1]:
+                    raise ValueError(f"Cache length {cache_len} exceeds buffer size")
+              self.kv_cache[b:b+1, :cache_len] = normed_lkv_nope[start_pos : start_pos + cache_len, :]
+              self.pe_cache[b:b+1, :cache_len] = key_pe_itl[start_pos : start_pos + cache_len]
+              start_pos += cache_len
 
         key[..., : self.qk_nope_head_dim] = key_nope.reshape(-1, self.num_heads, self.qk_nope_head_dim)
         key[..., self.qk_nope_head_dim :] = key_pe
