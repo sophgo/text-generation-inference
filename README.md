@@ -323,3 +323,16 @@ LLM model:
 | LLaVa-Next    | fp16        | 2  | 8     | 2974        | 20         | 215.3  |
 
 多模态模型中， CONTEXT_LEN 定义为图像特征转换为 token 序列后，与文本部分共同构成模型的输入上下文长度
+
+## Profile工具
+
+发布地址：[bigTpuProfile · PyPI](https://pypi.org/project/bigTpuProfile/)
+
+使用详情见发布页
+
+```bash
+# 安装
+pip install bigTpuProfile
+# 使用 bigTpuProfile -h 查看可用参数
+bigTpuProfile cdm_profile_data_devX-X/ result_out --arch BM1690  # 可视化结果存储于result_out
+```
