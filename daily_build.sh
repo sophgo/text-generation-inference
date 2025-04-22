@@ -23,7 +23,7 @@ done
 echo PIP_INDEX_URL: ${PIP_INDEX_URL}
 
 IMAGE_NAME="soph_tgi"
-IMAGE_TAG="0.2-slim"
+IMAGE_TAG="3.1.0-slim"
 DOCKERFILE="Dockerfile_sophon_slim"
 
 COMMIT_ID=$(git rev-parse --short HEAD)
