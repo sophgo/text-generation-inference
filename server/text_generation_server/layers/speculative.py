@@ -4,7 +4,9 @@ from typing import Tuple, Optional
 from text_generation_server.layers.tensor_parallel import TensorParallelHead
 from text_generation_server.layers.medusa import MedusaHeadV1, MedusaHeadV2
 from text_generation_server.layers.mlp import MLPSpeculatorHead
-
+from text_generation_server.utils.speculate import get_speculate_method
+from text_generation_server.models.custom_modeling.soph_deepseek_mtp import DeepSeekMTP
+from loguru import logger
 
 class SpeculativeHead(torch.nn.Module):
     def __init__(self, lm_head, speculator):
@@ -15,6 +17,7 @@ class SpeculativeHead(torch.nn.Module):
     @staticmethod
     def load(config, prefix: str, weights):
         speculator = config.speculator
+        logger.info(f"Loading Speculator from: {speculator}")
         if speculator:
             speculator_path = config.speculator["path"]
             speculator_config = str(speculator_path / "config.json")
@@ -28,8 +31,11 @@ class SpeculativeHead(torch.nn.Module):
 
                 if architecture == "MLPSpeculatorPreTrainedModel":
                     speculator = MLPSpeculatorHead.load(config, prefix, weights)
+                elif architecture == "DeepseekV3ForCausalLM":
+                    speculator = DeepSeekMTP.load(config, prefix, weights)
                 else:
                     speculator = None
+
             except KeyError:
                 try:
                     speculator = MedusaHeadV1.load(config, prefix, weights)
@@ -45,7 +51,13 @@ class SpeculativeHead(torch.nn.Module):
         self, input: torch.Tensor
     ) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
         if self.speculator is not None:
-            return self.speculator(input)
+            # For deepseek_mtp speculator, return (logits) of main model's lm_head only,
+            # speculated_logits is calculated outside main model's forward function.
+            if get_speculate_method() == "deepseek_mtp":
+                return self.speculator.lm_head(input), None
+            # For other speculators, return (logits, speculator_logits)
+            else:
+                return self.speculator(input)
 
         assert self.head is not None
         logits = self.head(input)

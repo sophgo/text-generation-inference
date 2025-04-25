@@ -527,16 +527,18 @@ PYTORCH_TPU_ALLOCATOR=caching TPU_GRAPHS=1,4,6,8 /usr/src/server/soph_entrypoint
 
 ### 注意
 
-+ TPU Graph 暂时不兼容 prefill-chunking、投机解码功能；
++ TPU Graph 暂时不兼容 prefill-chunking功能；
 + TPU Graph 比 eager mode 会占用更多内存，用做计算中间 buffer 和存储计算图。
 
-## Prefix-Caching功能测试
+## 框架特性及功能测试
 
-### 功能介绍
+### Prefix-Caching
+
+#### 功能介绍
 
 Prefix-Caching的核心思想是缓存系统提示和历史对话中的 KV Cache，以便在后续请求中复用，从而减少首次 Token 的计算开销。在长系统提示以及多轮对话的场景下，当一个新的请求到来的时候，通过前缀匹配查找新的请求是否命中缓存，如果命中了缓存，会复用KV Cache来完成这次请求。因此Prefix-Caching能够实现跨请求的 KV Cache 复用，从而显著提升 prefill 的性能，并降低新一轮请求的首次 Token 计算时间（Time To First Token，TTFT）。
 
-### 测试方法
+#### 测试方法
 
 1. 启动推理服务
 
@@ -559,16 +561,16 @@ bash emulate_1_user_prefix.sh
 其中，在测试脚本中首先发送了一个短问题long_question_0.txt，作用是排除第一次启动服务的其它耗时，因此不关注其推理时间。
 4个测试问题均输出一个token来测试prefill 的性能，对比long_question_1.txt与之后命中缓存的问题long_question_2.txt，long_question_3.txt，long_question_4.txt的首token耗时，可以计算Prefix-Caching的收益。
 
-## Prefill-Chunking功能测试
+### Prefill-Chunking
 
-### 功能介绍
+#### 功能介绍
 当前推理框架中，Prefill阶段因密集计算表现为Compute-bound，而Decode阶段因频繁访存表现为Memory-bound，导致硬件资源利用不均衡。
 针对这一问题，Prefill-Chunking（预填充分块）将Prefill请求的 prompts 切分为多个长短大致相同的 chunks，在这些 chunks 做Prefill的同一时刻捎带处理其他已就绪的 Decode 请求，也就是将处于 Prefill 阶段的请求与处于 Decode 阶段的请求组成一个批次（batch）进行计算，从而实现算力和带宽的利用率最大化。
 此外，Prefill-Chunking功能也优化了用户体验。具体来说，传统实现中，TGI服务实例在同一时刻仅能处理单一阶段（Prefill优先），高并发时Decode易被阻塞，引发Token输出延迟。而Prefill-Chunking功能可以实现Decode Token连续输出，无需等待其他Prefill完成。
 
 不过，当前架构暂不支持指令级并行，导致batch内的Decode和Prefill仍需顺序处理。这种做法虽然无法实现带宽和算力的利用率最大化，但能有效缓解Decode阻塞问题，提升用户体验。
 
-### 测试方法
+#### 测试方法
 
 1. 启动推理服务
 
@@ -592,6 +594,29 @@ bash emulate_4_users_prefill_chunking.sh
 这里将max-batch-prefill-tokens参数设置为100实现对prefill做多次切块，该参数设置得越小，切块数量越多，每块的prefill token数量越少。
 运行测试脚本，会同时将这5个问题发送到推理服务中，以模拟多轮对话场景。测试完成后，脚本所在目录将生成日志文件run_*_prefill.log。
 通过检查日志中的输出结果可以验证功能的正确性：若输出内容通顺、连贯且合理，则证明prefill-chunking功能正常。
+
+### 投机解码
+#### 功能介绍
+投机解码引入一个轻量草稿模型（Draft Model/Speculator），让其先行生成候选token，主模型（Target Model）则批量并行验证这些候选toke。核心流程如下：
+
+  1. Propose：草稿模型在主模型推理结束后预测下一位置token。
+  2. Score(Verify)：主模型并行验证这些token的正确性。
+  3. Accept/Reject：如果草稿token被主模型验证通过，则直接采纳，否则主模型重新解码。
+
+通过这一流程，在相同的输出token数目下，主模型的调用次数大幅减少，推理延迟显著下降。虽然单轮解码的计算量增加（增加了草稿模型推理时间及未接受token的验证计算量），但利用的是decode阶段闲置的算力资源，可以实现无损加速。
+SOPHTPU现支持在TGI内进行DeepSeek-V3推理时，使用DeepSeek-V3的MTP层投机解码从而实现推理加速。
+
+#### 测试方法
+
+1. 单元测试：
+参考[test_model.py单测脚本使用说明](#test_model.py单测脚本使用说明)， 测试时指定 `--speculate k` 参数即可开启投机解码功能, 其他参数按需指定。`k`值为需要草稿模型speculator提前生成的token数目。DeepSeek-V3 batch=128及以下实测， `k=2`能达到最大加速比。可同时开启TPU Graph进行额外加速。
+
+  ```shell
+  PYTORCH_TPU_ALLOCATOR=caching torchrun --nproc_per_node 8 --nnodes 1 tests/soph_test/test_model.py --model-id /data/DeepSeek-V3/ --mode=generate --input-length=128 --max-new-tokens=128 --speculate=2
+  ```
+
+2. 推理服务测试：
+参考前文`text-generation-launcher`启动服务，开启投机解码功能，指定`--speculate k`参数即可。
 
 
 ## 开发者指南

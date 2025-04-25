@@ -19,7 +19,7 @@ from transformers.models.auto import modeling_auto
 from transformers.dynamic_module_utils import get_class_from_dynamic_module
 from huggingface_hub import hf_hub_download, HfApi
 
-from text_generation_server.utils.speculate import get_speculate, set_speculate
+from text_generation_server.utils.speculate import get_speculate, set_speculate, set_speculate_method
 from text_generation_server.models.model import Model
 from text_generation_server.models.causal_lm import CausalLM, CausalLMBatchKeysLast
 
@@ -562,6 +562,7 @@ def get_model(
         set_speculate(speculate)
     else:
         set_speculate(0)
+        spec_method = None
 
     speculator = None
     if "medusa_num_heads" in config_dict:
@@ -664,9 +665,26 @@ def get_model(
             filenames = [p for p in os.listdir(speculator) if p.endswith(extension)]
             speculator = {"path": speculator, "model_paths": filenames}
         method = "mlp_speculator"
+
+    elif model_type == "deepseek_v3":
+        # load the deepseek mtp layer as speculator only when specified
+        if speculate is not None and speculate > 0:
+            set_speculate(speculate)
+            is_local = Path(model_id).exists()
+            if not is_local:
+                logger.warning(
+                    f"Model {model_id} is not local! Please download the model first.")
+            else:
+                speculator = Path(model_id)
+                # filenames = [p for p in os.listdir(speculator) if p.endswith(".safetensors")]
+                filenames = [f"model-00{mtp_idx:03d}-of-000163.safetensors" for mtp_idx in range(160, 164)]
+            speculator = {"path": speculator, "model_paths": filenames}
+            method = "deepseek_mtp"
     else:
         method = "n-gram"
 
+    if speculator is not None:
+        set_speculate_method(method)
     speculate = get_speculate()
     if speculate > 0:
         log_master(

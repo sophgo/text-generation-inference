@@ -4,11 +4,8 @@ import os
 import time
 import torch
 import torch.distributed
-
-import torch_tpu
-
 import numpy as np
-
+import torch_tpu
 from loguru import logger
 from dataclasses import dataclass
 from opentelemetry import trace
@@ -42,7 +39,8 @@ from text_generation_server.utils.prefill_chunking import (
     get_max_prefill_tokens,
 )
 from text_generation_server.utils.tokens import batch_top_tokens
-from text_generation_server.utils.speculate import get_speculate
+from text_generation_server.utils.tokens import Greedy
+from text_generation_server.utils.speculate import get_speculate, get_speculate_method
 from text_generation_server.utils import (
     initialize_torch_distributed_sophon,
     initialize_torch_distributed,
@@ -77,6 +75,7 @@ from text_generation_server.utils.import_utils import (
     synchronize,
     get_free_memory,
 )
+import soph_config
 
 try:
     import triton
@@ -93,7 +92,6 @@ except ImportError:
 
 tracer = trace.get_tracer(__name__)
 
-import soph_config
 # Will be set in init
 SLIDING_WINDOW: Optional[int] = None
 
@@ -425,7 +423,7 @@ class FlashCausalLMBatch(Batch):
 
         # Create tensors on device
         all_input_ids_tensor = torch.tensor(
-            all_input_ids_tensor, dtype=torch.int32, device=device
+            all_input_ids_tensor,  device=device, dtype=torch.int64 if device.type!= 'tpu' else torch.int32
         )
 
         top_n_tokens_tensor = torch.tensor(
@@ -534,7 +532,7 @@ class FlashCausalLMBatch(Batch):
         if not has_triton():
             # slots to keep after filtering
             slot_filtering_indices = torch.zeros(
-                self.slots.shape[0], dtype=torch.bool, device='cpu'
+                self.slots.shape[0], dtype=torch.bool, device='cpu' if device.type == 'tpu' else device
             )
 
         # Create on CPU to only move to GPU once instead of at every copy
@@ -632,8 +630,8 @@ class FlashCausalLMBatch(Batch):
         all_input_ids_tensor = self.all_input_ids_tensor[indices]
         block_tables_tensor = self.block_tables_tensor[indices]
         next_token_chooser = self.next_token_chooser.filter(indices)
-        # top_n_tokens_tensor = self.top_n_tokens_tensor[indices]
-        top_n_tokens_tensor = None
+        top_n_tokens_tensor = self.top_n_tokens_tensor[indices]
+        # top_n_tokens_tensor = None
         speculative_ids = (
             self.speculative_ids[indices] if self.speculative_ids is not None else None
         )
@@ -809,10 +807,10 @@ class FlashCausalLMBatch(Batch):
         all_input_ids_tensor = batches[0].all_input_ids_tensor.new_zeros(
             (total_batch_size, max_length)
         )
-        # top_n_tokens_tensor = batches[0].top_n_tokens_tensor.new_zeros(
-        #     total_batch_size,
-        # )
-        top_n_tokens_tensor = None
+        top_n_tokens_tensor = batches[0].top_n_tokens_tensor.new_zeros(
+            total_batch_size,
+        )
+        # top_n_tokens_tensor = None
 
         block_tables = []
         cache_lengths = []
@@ -850,7 +848,7 @@ class FlashCausalLMBatch(Batch):
             end_index = cumulative_batch_size + len(batch)
 
             # Copy tensors (GPU)
-            # top_n_tokens_tensor[start_index:end_index] = batch.top_n_tokens_tensor
+            top_n_tokens_tensor[start_index:end_index] = batch.top_n_tokens_tensor
             all_input_ids_tensor[
                 start_index:end_index, : batch.all_input_ids_tensor.shape[1]
             ] = batch.all_input_ids_tensor[:, :max_length]
@@ -1391,7 +1389,10 @@ class FlashCausalLM(Model):
         else:
             config.sliding_window = None
 
-        self.num_layers = config.num_hidden_layers
+        if SYSTEM == 'sophtpu' and get_speculate_method() == 'deepseek_mtp':
+            self.num_layers = config.num_hidden_layers + (0 if get_speculate() == 0 else config.num_nextn_predict_layers)
+        else:
+            self.num_layers = config.num_hidden_layers
         self.num_heads = config.num_attention_heads // self.process_group.size()
         self.config = config
         # Validation is done in the model itself
@@ -1496,17 +1497,30 @@ class FlashCausalLM(Model):
         return padded_lengths[0] if padded_lengths else None
 
     def tpu_graph_warmup(self, bs: int, max_s: int, max_bt: int):
-        input_ids = torch.zeros(bs, dtype=torch.int32, device=self.device)
-        position_ids = torch.zeros(bs, dtype=torch.int32, device=self.device)
-        slots = torch.arange(bs, dtype=torch.int32, device=self.device)
-        input_lengths_tensor = (
-            torch.ones(bs, dtype=torch.int32, device=self.device)
-        )
-        cache_lengths_tensor = torch.ones(
-            bs, dtype=torch.int32, device=self.device
-        ) * (max_s - 1)
+        decode_num = 1
+        if get_speculate() > 0:
+            #warmup the case where main model need to take > 1 token in decode phase.
+            decode_num = 1 + get_speculate()
+            input_ids = torch.zeros((bs, decode_num), dtype=torch.int32, device=self.device).reshape(-1)
+            position_ids = torch.zeros((bs, decode_num), dtype=torch.int32, device=self.device).reshape(-1)
+            input_lengths_tensor = torch.full((bs,), decode_num, dtype=torch.int32, device=self.device)
+            cache_lengths_tensor = torch.ones(bs, dtype=torch.int32, device=self.device) * (max_s - 1)
 
-        block_num = math.ceil(max_bt / BLOCK_SIZE)
+            slots = torch.arange(bs * decode_num, dtype=torch.int32, device=self.device)
+            block_num = math.ceil((max_bt + get_speculate()) / BLOCK_SIZE)
+        else:
+            input_ids = torch.zeros(bs, dtype=torch.int32, device=self.device)
+            position_ids = torch.zeros(bs, dtype=torch.int32, device=self.device)
+            slots = torch.arange(bs, dtype=torch.int32, device=self.device)
+            input_lengths_tensor = (
+                torch.ones(bs, dtype=torch.int32, device=self.device)
+            )
+            cache_lengths_tensor = torch.ones(
+                bs, dtype=torch.int32, device=self.device
+            ) * (max_s - 1)
+
+            block_num = math.ceil(max_bt / BLOCK_SIZE)
+
         block_tables = torch.arange(
             block_num, dtype=torch.int32, device=self.device
         ).repeat(bs)
@@ -1553,11 +1567,10 @@ class FlashCausalLM(Model):
             block_tables=block_tables,
             slots=slots,
             seqlen=seqlen,
-            max_s=padded_length + 1,
+            max_s=padded_length + decode_num,
             prefill_cache_indices=None,
             lm_head_indices=None,
         )
-
         self.tpu_graphs[bs] = dict()
         for cache_len in warmup_cache_lengths:
             graph = torch_tpu.tpu.TPUGraph(keep_graph=True)
@@ -1571,7 +1584,6 @@ class FlashCausalLM(Model):
                 "cache_lengths": cache_lengths_tensor,
                 "graph": graph,
             }
-
             torch_tpu.tpu.synchronize()
             with torch_tpu.tpu.graph(graph):
                 logits, speculative_logits = self.model.forward(
@@ -1766,14 +1778,13 @@ class FlashCausalLM(Model):
             assert max_input_tokens is not None
             assert max_total_tokens is not None
 
-            if TPU_GRAPHS and not self.speculate:
+            if TPU_GRAPHS:
                 log_master(
                     logger.info, f"TPU Graphs are enabled for sizes {TPU_GRAPHS}"
                 )
                 # Warmup TPU graphs
                 for bs in TPU_GRAPHS:
                     self.tpu_graph_warmup(bs, max_total_tokens, max_total_tokens)
-
             return int(num_blocks * BLOCK_SIZE), max_input_tokens, max_total_tokens
         # Inspired by the original implementation in [vllm](https://github.com/vllm-project/vllm)
         # Calculate the number of blocks that can be allocated with the free memory
@@ -2012,7 +2023,10 @@ class FlashCausalLM(Model):
     def forward(
         self, batch: FlashCausalLMBatch, adapter_data: AdapterBatchData
     ) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
+        decode_num = 1
+
         # Model Forward
+        # batch.speculative_ids = None
         if batch.speculative_ids is not None:
             input_ids = batch.input_ids
             position_ids = batch.position_ids
@@ -2020,47 +2034,32 @@ class FlashCausalLM(Model):
             kv_cache = self.kv_cache
             block_tables = batch.block_tables_tensor
             slots = batch.slots[batch.slot_indices]
-            input_lengths = batch.input_lengths_tensor
             max_s = batch.max_current_length
             lm_head_indices = batch.prefill_head_indices
 
             speculative_ids = batch.speculative_ids
-
             B, speculative_length = speculative_ids.shape
-            new_length = speculative_length + 1
+            decode_num = speculative_length + 1
             new_input_ids = torch.cat(
                 [input_ids.unsqueeze(-1), speculative_ids], dim=1
             ).reshape(-1)
-            arange = torch.arange(new_length, device=position_ids.device).unsqueeze(0)
+            arange = torch.arange(decode_num, device=position_ids.device).unsqueeze(0)
             arange_int = arange.to(dtype=torch.int32)
             new_position_ids = (
-                position_ids.unsqueeze(-1).expand(B, new_length) + arange
+                position_ids.unsqueeze(-1).expand(B, decode_num) + arange
             ).view(-1)
 
             # Slots can be discontiguous when prefix caching is enabled, so we need to expand the slot_indices,
             # then update the slots with the additional indices to ensure we're grabbing the ones that have been
             # allocated
             slot_indices = (
-                batch.slot_indices.unsqueeze(-1).expand(B, new_length) + arange_int
+                batch.slot_indices.unsqueeze(-1).expand(B, decode_num) + arange_int
             ).view(-1)
             slots = batch.slots[slot_indices]
 
-            input_lengths = (
-                input_lengths.unsqueeze(-1).expand(B, new_length) + arange_int
-            ).view(-1)
-            cache_lengths_tensor = (
-                batch.cache_lengths_tensor.unsqueeze(-1).expand(B, new_length)
-            ).reshape(-1)
+            input_lengths = batch.input_lengths_tensor * decode_num
 
-            # Add Copy the block tables for all members
-            block_tables = (
-                block_tables.unsqueeze(1)
-                .expand(B, new_length, -1)
-                .reshape(B * new_length, -1)
-                .contiguous()
-            )
             max_s = max_s + speculative_length
-
             input_ids = new_input_ids
             position_ids = new_position_ids
         else:
@@ -2070,10 +2069,11 @@ class FlashCausalLM(Model):
             kv_cache = self.kv_cache
             block_tables = batch.block_tables_tensor
             slots = batch.slots[batch.slot_indices]
-            input_lengths = batch.input_lengths_tensor
-            cache_lengths_tensor = batch.cache_lengths_tensor
             max_s = batch.max_current_length
             lm_head_indices = batch.prefill_head_indices
+            input_lengths = batch.input_lengths_tensor
+
+        cache_lengths_tensor = batch.cache_lengths_tensor
 
         if cu_seqlen_prefill is None and self.max_past() is not None:
             # In decode, not prefill, we're actually overwriting the KV-cache
@@ -2081,7 +2081,7 @@ class FlashCausalLM(Model):
             # This makes sure the max_s for the decode pass is correct.
             max_s = min(self.max_past(), max_s)
 
-        bs = input_ids.shape[0]
+        bs = input_lengths.shape[0]
         padded_cache_len = self.get_padded_cache_len(max_s)
         sorted_padded_bs = sorted([k for k in self.tpu_graphs.keys() if k >= bs])
         if padded_cache_len and sorted_padded_bs:
@@ -2089,6 +2089,26 @@ class FlashCausalLM(Model):
             tpu_graph = self.tpu_graphs[sorted_padded_bs[0]][padded_cache_len]
         else:
             tpu_graph = None
+
+        seqlen = Seqlen(
+            input_lengths=input_lengths,
+            cache_lengths=batch.cache_lengths_tensor,
+            cu_seqlen_q=cu_seqlen_prefill,
+            max_q=batch.max_input_length,
+            max_k=batch.max_current_length,
+        )
+        main_forward_params = {
+            "main_hidden_states": None, #actual returned values are hidden states instead of speculative_logits when running DS-V3 MTP
+            "main_input_ids": input_ids,
+            "position_ids": position_ids,
+            "cu_seqlen_prefill": cu_seqlen_prefill,
+            "kv_cache": kv_cache,
+            "block_tables": block_tables,
+            "slots": slots,
+            "seqlen": seqlen,
+            "max_s": max_s,
+            "lm_head_indices": lm_head_indices,
+        }
 
         if cu_seqlen_prefill is not None or tpu_graph is None:
             if ATTENTION == "flashinfer":
@@ -2101,7 +2121,7 @@ class FlashCausalLM(Model):
                     max_current_length=batch.max_current_length,
                 )
             if input_lengths.device.type != 'cpu':
-                input_lengths = batch.input_lengths_tensor = batch.input_lengths_tensor.to('cpu')
+                input_lengths = batch.input_lengths_tensor = input_lengths_tensor.to('cpu')
                 cache_lengths_tensor = batch.cache_lengths_tensor = batch.cache_lengths_tensor.to('cpu')
             with self._forward_context(
                 block_tables=block_tables,
@@ -2109,13 +2129,6 @@ class FlashCausalLM(Model):
                 input_lengths_tensor=input_lengths,
                 cache_lengths_tensor=cache_lengths_tensor,
             ):
-                seqlen = Seqlen(
-                    input_lengths=input_lengths,
-                    cache_lengths=cache_lengths_tensor,
-                    cu_seqlen_q=cu_seqlen_prefill,
-                    max_q=batch.max_input_length,
-                    max_k=batch.max_current_length,
-                )
 
                 logits, speculative_logits = self.model.forward(
                     input_ids=input_ids,
@@ -2132,11 +2145,16 @@ class FlashCausalLM(Model):
                 )
                 if batch.prefill_cache_indices is not None:
                     batch.prefill_cache_indices = None
-                return logits, speculative_logits
+
+                if get_speculate_method() == "deepseek_mtp":
+                    main_forward_params['main_hidden_states'] = speculative_logits
+                    return logits, main_forward_params
+                else:
+                    return logits, speculative_logits
 
         if input_lengths.device.type == 'cpu':
             device = position_ids.device
-            input_lengths = batch.input_lengths_tensor = batch.input_lengths_tensor.to(device)
+            input_lengths = batch.input_lengths_tensor = input_lengths.to(device)
             cache_lengths_tensor = batch.cache_lengths_tensor = batch.cache_lengths_tensor.to(device)
 
         # Copy inputs to the static inputs of the tpu graph
@@ -2151,7 +2169,7 @@ class FlashCausalLM(Model):
         # so it doesn't matter if we override it with bogus values.
         tpu_graph["slots"].fill_(0)
         tpu_graph["slots"][: slots.shape[0]] = slots
-        tpu_graph["input_lengths"].fill_(1)
+        tpu_graph["input_lengths"].fill_(decode_num)
         tpu_graph["input_lengths"][: input_lengths.shape[0]] = input_lengths
         tpu_graph["cache_lengths"].zero_()
         tpu_graph["cache_lengths"][
@@ -2167,14 +2185,19 @@ class FlashCausalLM(Model):
             # Replay the graph
             tpu_graph["graph"].replay()
 
+        seqlen = bs * decode_num
         # Slice output to the correct shape
         speculative_logits = (
-            tpu_graph["speculative_logits"][:bs]
+            tpu_graph["speculative_logits"][:seqlen]
             if tpu_graph["speculative_logits"] is not None
             else None
         )
-        logits = tpu_graph["logits"][:bs]
-        return logits, speculative_logits
+        logits = tpu_graph["logits"][:seqlen]
+        if get_speculate_method() == "deepseek_mtp":
+            main_forward_params['main_hidden_states'] = speculative_logits
+            return logits, main_forward_params
+        else:
+            return logits, speculative_logits
 
     @tracer.start_as_current_span("generate_token")
     def generate_token(
@@ -2214,7 +2237,13 @@ class FlashCausalLM(Model):
             batch.prefill_head_indices,
         )
 
-        out, speculative_logits = self.forward(batch, adapter_data)
+        speculate_method = get_speculate_method()
+        speculative_logits = None
+        if SYSTEM == 'sophtpu' and  speculate_method == 'deepseek_mtp':
+            #if calling deepseek_mtp, main model forward will return main_forward_params
+            out, main_forward_params = self.forward(batch, adapter_data)
+        else:
+            out, speculative_logits = self.forward(batch, adapter_data)
         if prefill:
             next_token_logits = (
                 out[batch.prefill_next_token_indices] if prefill_logprobs else out
@@ -2232,7 +2261,6 @@ class FlashCausalLM(Model):
         else:
             prefill_logprobs = None
             next_token_logits = out
-        # logger.info(f'next_token_logits shape: {next_token_logits.shape}, value: {next_token_logits.cpu()}')
 
         finished_prefilling = True
         next_chunk_lengths = []
@@ -2280,8 +2308,8 @@ class FlashCausalLM(Model):
 
             batch.prefilling = not finished_prefilling
             batch.prefilling_mask = next_prefilling_mask
-
         speculate = get_speculate()
+
         (
             next_input_ids,
             next_token_logprobs,
@@ -2294,7 +2322,33 @@ class FlashCausalLM(Model):
             speculate,
             batch.speculative_ids,
             speculative_logits,
+            token_i = batch.max_current_length,
         )
+
+        if SYSTEM == 'sophtpu' and speculate_method == 'deepseek_mtp':
+            mtp_input_ids = None
+            if prefill:
+                input_lengths_tensor = main_forward_params['seqlen'].input_lengths if isinstance(main_forward_params['seqlen'], Seqlen) else main_forward_params['seqlen']
+                B = input_lengths_tensor.shape[0]
+                main_input_id_splits = torch.split(main_forward_params['main_input_ids'], input_lengths_tensor.tolist(), dim=0)
+                cat_splits = [
+                    torch.cat([main_input_id_splits[i][1:], next_input_ids[i].unsqueeze(0)], dim=0)
+                    for i in range(B)
+                ]
+                mtp_input_ids = torch.cat(cat_splits, dim=0)
+            else:
+                mtp_input_ids = Greedy()(next_token_logits)
+            speculative_logits = self.model.lm_head.speculator.mtp_speculator(
+                                            main_forward_params["main_hidden_states"],
+                                            mtp_input_ids,
+                                            main_forward_params['position_ids'],
+                                            accepted_ids,
+                                            **main_forward_params)
+
+            speculative_ids = Greedy()(speculative_logits)
+            if accepted_ids.device != speculative_ids.device:
+                accepted_ids = accepted_ids.to(speculative_ids.device)
+
         batch_top_token_ids, batch_top_token_logprobs = batch_top_tokens(
             batch.top_n_tokens, batch.top_n_tokens_tensor, logprobs, accepted_ids
         )
@@ -2319,7 +2373,6 @@ class FlashCausalLM(Model):
             current_prefilling_mask,
             batch.prefilling_mask,
         )
-
         # Update values
         # These values can be updated without a GPU -> CPU sync
         # if not prefill or (prefill and finished_prefilling):
@@ -2333,7 +2386,6 @@ class FlashCausalLM(Model):
         # It is faster if we delay this sync for the maximum amount of time
         # For each member of the batch
         # Cumulative length
-
         cu_accepted_ids = accepted_ids.new_zeros(accepted_ids.shape[0] + 1)
         cu_accepted_ids[1:] = torch.cumsum(accepted_ids, dim=0)
 
@@ -2399,6 +2451,8 @@ class FlashCausalLM(Model):
         # Update values
         # These values can be updated without a GPU -> CPU sync
         if not prefill or (prefill and finished_prefilling):
+            if cu_accepted_ids.device != batch.input_ids.device:
+                cu_accepted_ids = cu_accepted_ids.to(batch.input_ids.device)
             batch.input_ids = next_input_ids[cu_accepted_ids[1:] - 1]
             batch.speculative_ids = speculative_ids
             if batch.position_ids.dim() == 2:
@@ -2414,7 +2468,12 @@ class FlashCausalLM(Model):
             batch.slot_indices += accepted_ids
             if batch.input_lengths_tensor.device.type == 'cpu':
                 accepted_ids = accepted_ids.cpu()
-            batch.cache_lengths_tensor += batch.input_lengths_tensor + accepted_ids - 1
+
+            if prefill:
+                batch.cache_lengths_tensor = batch.input_lengths_tensor
+            else:
+                batch.cache_lengths_tensor += accepted_ids
+
             batch.input_lengths_tensor = torch.ones_like(batch.input_lengths_tensor)
 
         if prefill and prefill_logprobs:
@@ -2441,8 +2500,6 @@ class FlashCausalLM(Model):
         # GPU <-> CPU sync
         #t1 = time.time_ns()
         # accepted_ids = accepted_ids.cpu()
-        #t2 = time.time_ns()
-        #print(f"t2 - t1 = {(t2 - t1)/1e6} ms")
         # batch.input_lengths_tensor += accepted_ids
         next_token_ids = next_input_ids.tolist()
         accepted_ids = accepted_ids.tolist()

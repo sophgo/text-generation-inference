@@ -46,3 +46,6 @@ sophgo_docs/build_zh/
 sophgo_docs/source_zh/readme.rst
 sophgo_docs/source_zh/hg_quant.rst
 sophgo_docs/source_en/hg_quant.rst
+
+core.*
+server/run_local_*.txt

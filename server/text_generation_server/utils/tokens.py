@@ -18,6 +18,7 @@ from text_generation_server.utils.logits_process import (
     HeterogeneousGrammarLogitProcessor,
     static_warper,
 )
+from text_generation_server.utils.speculate import get_speculate, get_speculate_method
 from text_generation_server.utils.watermark import WatermarkLogitsProcessor
 from transformers import PreTrainedTokenizerBase, RepetitionPenaltyLogitsProcessor
 from text_generation_server.utils.import_utils import SYSTEM
@@ -345,8 +346,10 @@ class HeterogeneousNextTokenChooser:
         speculated_ids: Optional[torch.Tensor] = None,
         speculative_scores: Optional[torch.Tensor] = None,
         verbose=False,
+        token_i: int = 0,
     ):
         if speculated_ids is not None:
+            speculated_ids_cpu = speculated_ids.to('cpu', non_blocking=True)
             B = scores.shape[0] // (speculated_ids.shape[1] + 1)
             S = speculated_ids.shape[1] + 1
             scores = scores.view(B, S, -1)
@@ -359,7 +362,7 @@ class HeterogeneousNextTokenChooser:
         next_ids = self.next_ids
 
         for j in range(S):
-            _scores = scores[:, j]
+            _scores = scores[:, j].contiguous()
             if self.watermark_processor is not None:
                 _scores = self.watermark_processor(input_ids, _scores)
             if self.repetition_processor is not None:
@@ -379,35 +382,67 @@ class HeterogeneousNextTokenChooser:
         alllogprobs = None
 
         if speculated_ids is not None:
-            accepted_ids = []
-            B = next_ids.shape[0] // (speculated_ids.shape[1] + 1)
-            S = speculated_ids.shape[1] + 1
-            indices = []
-            for i in range(B):
-                _next_ids = next_ids[i * S : (i + 1) * S]
-                _speculated_ids = speculated_ids[i]
-                validate_speculative = _next_ids[:-1] == _speculated_ids
-                index = i * S
-                accepted = 1
-                # First is always valid
-                indices.append(index)
-                for valid in validate_speculative.tolist():
-                    if valid:
-                        index += 1
-                        accepted += 1
-                        indices.append(index)
-                    else:
-                        break
-                accepted_ids.append(accepted)
+            if SYSTEM =='sophtpu':
+                # For SophTPU we do the following on CPU for better performance
+                next_ids_cpu = next_ids.cpu()
+                accepted_ids = []
+                B = next_ids_cpu.shape[0] // (speculated_ids_cpu.shape[1] + 1)
+                S = speculated_ids_cpu.shape[1] + 1
+                indices = []
+                for i in range(B):
+                    _next_ids = next_ids_cpu[i * S : (i + 1) * S]
+                    _speculated_ids = speculated_ids_cpu[i]
+                    validate_speculative = _next_ids[:-1] == _speculated_ids
+                    index = i * S
+                    accepted = 1
+                    # First is always valid
+                    indices.append(index)
+                    for valid in validate_speculative.tolist():
+                        if valid:
+                            index += 1
+                            accepted += 1
+                            indices.append(index)
+                        else:
+                            break
+                    accepted_ids.append(accepted)
 
-            accepted_ids = torch.tensor(
-                accepted_ids, device=input_ids.device, dtype=input_ids.dtype
-            )
-            next_ids = next_ids[indices]
-            logprobs = alllogprobs[indices]
-            indices = torch.arange(B, device=input_ids.device) * S
-            if speculative_scores is not None:
-                speculative_scores = speculative_scores[indices + accepted_ids - 1]
+                accepted_ids = torch.tensor(accepted_ids, dtype = input_ids.dtype)
+                next_ids = next_ids_cpu[indices].to(next_ids.device)
+                # logprobs = alllogprobs[indices] if alllogprobs is not None else None
+                logprobs = None
+                if speculative_scores is not None:
+                    indices = torch.arange(B, device=input_ids.device) * S
+                    speculative_scores = speculative_scores[indices + accepted_ids - 1]
+            else:
+                accepted_ids = []
+                B = next_ids.shape[0] // (speculated_ids.shape[1] + 1)
+                S = speculated_ids.shape[1] + 1
+                indices = []
+                for i in range(B):
+                    _next_ids = next_ids[i * S : (i + 1) * S]
+                    _speculated_ids = speculated_ids[i]
+                    validate_speculative = _next_ids[:-1] == _speculated_ids
+                    index = i * S
+                    accepted = 1
+                    # First is always valid
+                    indices.append(index)
+                    for valid in validate_speculative.tolist():
+                        if valid:
+                            index += 1
+                            accepted += 1
+                            indices.append(index)
+                        else:
+                            break
+                    accepted_ids.append(accepted)
+
+                accepted_ids = torch.tensor(
+                    accepted_ids, device=input_ids.device, dtype=input_ids.dtype
+                )
+                next_ids = next_ids[indices]
+                # logprobs = alllogprobs[indices]
+                indices = torch.arange(B, device=input_ids.device) * S
+                if speculative_scores is not None:
+                    speculative_scores = speculative_scores[indices + accepted_ids - 1]
         else:
             if self.accepted_ids is None or self.accepted_ids.shape[0] != next_ids.shape[0]:
                 self.accepted_ids = torch.ones_like(next_ids)
@@ -422,14 +457,22 @@ class HeterogeneousNextTokenChooser:
         next_logprobs = None
 
         if speculate > 0:
-            if speculative_scores is not None:
-                # Medusa provided some scores
+            if SYSTEM =='sophtpu' and get_speculate_method() == "deepseek_mtp":
+                # for sophtpu deepseek_mtp, we'll get speculative_ids later
+                speculative_ids = None
+            elif speculative_scores is not None:
+                # Medusa or other speculator provided some scores
                 speculative_ids = Greedy()(speculative_scores)
             else:
                 # n-gram
-                speculative_ids = create_n_gram_speculation(
-                    input_ids, next_ids, accepted_ids, speculate, verbose
-                )
+                if SYSTEM =='sophtpu':
+                    speculative_ids = create_n_gram_speculation(
+                        input_ids.cpu(), next_ids.cpu(), accepted_ids.cpu(), speculate, verbose
+                    ).to(next_ids.device)
+                else:
+                    speculative_ids = create_n_gram_speculation(
+                        input_ids, next_ids, accepted_ids, speculate, verbose
+                    )
         else:
             speculative_ids = None
 

@@ -8,7 +8,6 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import random
 import asyncio
 
-
 def parse_args():
     parser = argparse.ArgumentParser()
     parser.add_argument(
@@ -93,7 +92,7 @@ class Model:
 
 
 async def single_task(batch_input_text, pre_task_text, batch_output_tokens):
-    pre_task = asyncio.create_task(model.async_test_single(pre_task_text, 512))
+    pre_task = asyncio.create_task(model.async_test_single(pre_task_text, batch_output_tokens[0]))
     await asyncio.sleep(0.1)
     tasks = [asyncio.create_task(model.async_test_single(input_text, output_token)) for input_text, output_token in zip(batch_input_text, batch_output_tokens)]
     await asyncio.gather(pre_task, *tasks)
@@ -107,7 +106,7 @@ if __name__ == "__main__":
     with open("tests/soph_test/dataset/wikipedia/llm_survey.txt", "r") as f:
         text = f.read()
 
-    batch, input_tokens, output_tokens = args.batch, [args.input_tokens], [args.max_new_tokens]
+    batch, input_tokens, output_tokens = args.batch, [args.input_tokens] * args.batch, [args.max_new_tokens] * args.batch
     print(f"##################### batch EXP: {batch} vs REL: {len(input_tokens)}:\n{input_tokens=}\n{output_tokens=}")
 
     batch_input_text = [
@@ -117,7 +116,7 @@ if __name__ == "__main__":
         for input_token in input_tokens
     ]
     pretask_text = text_tools.padding_and_truncation(
-        text, max_length=1024
+        text, max_length=args.input_tokens
     )
 
     asyncio.run(single_task(batch_input_text, pretask_text, output_tokens))

@@ -32,6 +32,7 @@ from text_generation_server.layers.attention.kv_cache import KVCache, get_kv_sca
 from text_generation_server.layers.rotary import PositionRotaryEmbedding, get_mscale
 from text_generation_server.utils.import_utils import SYSTEM
 from text_generation_server.utils.weights import Weights
+from text_generation_server.utils.speculate import get_speculate
 
 import math
 import numpy as np
@@ -124,6 +125,7 @@ class DeepseekV3Config(PretrainedConfig):
         rope_scaling=None,
         attention_bias=False,
         attention_dropout=0.0,
+        num_nextn_predict_layers=1,
         **kwargs,
     ):
         self.vocab_size = vocab_size
@@ -166,7 +168,7 @@ class DeepseekV3Config(PretrainedConfig):
         self.rope_scaling = rope_scaling
         self.attention_bias = attention_bias
         self.attention_dropout = attention_dropout
-
+        self.num_nextn_predict_layers = num_nextn_predict_layers
         tie_word_embeddings = kwargs.pop("tie_word_embeddings", False)
         if tie_word_embeddings:
             raise ValueError(
@@ -260,7 +262,6 @@ class DeepseekV3Attention(torch.nn.Module):
                 f"`num_heads` must be divisible by `num_shards` (got `num_heads`: {self.num_heads} "
                 f"and `num_shards`: {weights.process_group.size()}"
             )
-        import soph_config
         if soph_config.SIMULATE_RANK_NUM > 1:
             self.num_heads = self.num_heads // soph_config.SIMULATE_RANK_NUM
             self.num_key_value_heads = (
@@ -369,7 +370,6 @@ class DeepseekV3Attention(torch.nn.Module):
             lkv,
             self.weight_block_size)
 
-
         if seqlen > 1:
             lkv_nope.copy_(lkv[:, :self.kv_lora_rank])
             key_pe.copy_(lkv[:, self.kv_lora_rank:])
@@ -378,6 +378,9 @@ class DeepseekV3Attention(torch.nn.Module):
             key_pe = lkv[0, self.kv_lora_rank:]
 
         self.kv_a_layernorm(normed_lkv_nope, lkv_nope)
+
+        is_prefill = cu_seqlen_prefill is not None
+        generate_token = 1 if is_prefill else input_lengths[0]
 
         if self.use_paged_kv_cache == False:
             torch.ops.my_ops.latent_attention_fp8(
@@ -397,6 +400,7 @@ class DeepseekV3Attention(torch.nn.Module):
                 mask,
                 input_lengths,
                 self.num_heads,
+                generate_token,
                 self.q_lora_rank,
                 self.kv_lora_rank,
                 self.qk_nope_head_dim,
@@ -406,7 +410,7 @@ class DeepseekV3Attention(torch.nn.Module):
                 self.weight_block_size,
                 self.kv_cache.shape[1],
                 self.softmax_scale,
-                0 if cu_seqlen_prefill is not None else 1)
+                0 if is_prefill else 1)
         else:
             torch.ops.my_ops.paged_latent_attention_fp8(
                 attention_output["attn_out"],
@@ -428,7 +432,7 @@ class DeepseekV3Attention(torch.nn.Module):
                 input_lengths,
                 cache_lengths,
                 self.num_heads,
-		1,
+		        generate_token,
                 self.q_lora_rank,
                 self.kv_lora_rank,
                 self.qk_nope_head_dim,
@@ -439,7 +443,7 @@ class DeepseekV3Attention(torch.nn.Module):
                 block_tables.shape[1],
                 kv_cache.key.shape[1],
                 self.softmax_scale,
-                2 if cu_seqlen_prefill is not None else 3)
+                2 if is_prefill else 3)
 
         # output proj
         torch.ops.my_ops.mm_w8a16_dq_forward(
@@ -493,7 +497,6 @@ class DeepseekV3MoE(nn.Module):
         super().__init__()
 
         self.hidden_dim = config.hidden_size
-        import soph_config
         if soph_config.SIMULATE_RANK_NUM > 1:
             self.moe_intermediate_size = (
             config.moe_intermediate_size // soph_config.SIMULATE_RANK_NUM
@@ -582,6 +585,7 @@ class DeepseekV3MoE(nn.Module):
         self.selected_experts = torch.empty(self.max_seq_len, self.top_k, device=device, dtype=torch.int32)
         self.denominator = torch.empty(self.max_seq_len, 1, **opts)
 
+
     def forward(
         self,
         x: torch.Tensor,
@@ -655,7 +659,14 @@ class DeepseekV3MoE(nn.Module):
 class DeepseekV3Layer(nn.Module):
     def __init__(self, prefix, layer_id, config, weights):
         super().__init__()
-        logger.info(f'Init model layers {layer_id}...')
+        if soph_config.DEBUG_MODE:
+            self.mtp_start_layer_idx = 61
+        self.mtp_start_layer_idx = config.num_hidden_layers
+        self.num_mtp_layers = config.num_nextn_predict_layers # num_nextn_predict_layers=1 for deepseek_v3 mtp
+        if layer_id not in range(self.mtp_start_layer_idx, self.mtp_start_layer_idx + self.num_mtp_layers):
+            logger.info(f'Init main model layers {layer_id}...')
+        else:
+            logger.info(f'Init mtp model layers {layer_id}...')
         prefix = f"{prefix}.layers.{layer_id}"
 
         self.self_attn = DeepseekV3Attention(
@@ -714,10 +725,10 @@ class DeepseekV3Layer(nn.Module):
         shared_expert_out_buf: torch.Tensor,
         is_graph_mode,
         default_device,
-        default_dtype
+        default_dtype,
+        **kwargs,
     ):
         res = self.input_layernorm_soph(rms_buffer, hidden_states, residual)
-
         # Self Attention
         #t = Timer('attention')
         attn_output = self.self_attn(
@@ -733,10 +744,10 @@ class DeepseekV3Layer(nn.Module):
             kvu,
             max_s,
             mask,
-            attn_buffer
+            attn_buffer,
         )
         #t.end()
-
+        is_prefill = cu_seqlen_prefill is not None
         # post attention rms norm
         attn_res = self.post_attention_layernorm_soph(
             rms_buffer, attn_output, res
@@ -751,11 +762,9 @@ class DeepseekV3Layer(nn.Module):
             default_device,
             default_dtype)
         #t.end()
-
         # Reduce sum
         if self.process_group.size() > 1:
             torch.distributed.all_reduce(mlp_output, group=self.process_group)
-
         return mlp_output, attn_res
 
 class SophTensorEmbedding(nn.Module):
@@ -832,6 +841,7 @@ class DeepseekV3Model(torch.nn.Module):
             self.rms_buffer = torch.empty_like(hidden_states)
             self.attn_buffer = {}
             seqlen = hidden_states.shape[0]
+            # logger.info(f"seqlen: {seqlen}, hidden_states.shape: {hidden_states.shape}")
             self.attn_buffer["attn_out"] = hidden_states.new_empty((seqlen, self.num_heads, self.value_head_size))
             self.attn_buffer["o_proj_out"] = torch.empty_like(hidden_states)
             self.attn_buffer["lquery"] = hidden_states.new_empty((seqlen, self.q_lora_rank))
@@ -895,11 +905,9 @@ class DeepseekV3Model(torch.nn.Module):
                 self.shared_expert_out_buf,
                 is_graph_mode,
                 default_device,
-                default_dtype
+                default_dtype,
             )
-
         self.norm_soph(rms_buffer, hidden_states, residual)
-
         return rms_buffer
 
 
@@ -948,7 +956,9 @@ class FlashDeepseekV3ForCausalLM(torch.nn.Module):
             cache_lengths,
             max_s,
         )
-        if lm_head_indices is not None:
-            hidden_states = hidden_states[lm_head_indices]
-        logits, speculative_logits = self.lm_head(hidden_states)
-        return logits, speculative_logits
+        lm_head_input = hidden_states[lm_head_indices] if lm_head_indices is not None else hidden_states
+        logits, speculative_logits = self.lm_head(lm_head_input)
+        if get_speculate() > 0:
+            return logits, hidden_states
+        else:
+            return logits, speculative_logits
