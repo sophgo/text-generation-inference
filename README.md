@@ -13,9 +13,10 @@ TGI项目代码、docker镜像、主要模型权重/数据集等资源在 FTP �
 |---------------|-------------|------------|
 | Llama2-7B     | FP16        | [Llama2-7B](https://huggingface.co/meta-llama/Llama-2-7b-hf) |
 | Llama2-7B     | w4a16       | [Llama-2-7B-Chat-GPTQ](https://huggingface.co/TheBloke/Llama-2-7B-Chat-GPTQ) |
-| Llama3.1-8B   | w4a16       | [Llama3.1-8B](https://huggingface.co/meta-llama/Llama-3-1-8b) |
-| Llama3.1-70B  | FP16        | [Llama3.1-70B](https://huggingface.co/meta-llama/Llama-3-1-70b) |
+| Llama3.1-8B   | w4a16       | [Llama3.1-8B](https://huggingface.co/meta-llama/Llama-3.1-8b) |
+| Llama3.1-70B  | FP16        | [Llama3.1-70B](https://huggingface.co/meta-llama/Llama-3.1-70b) |
 | Llama3.1-70B  | w4a16       | [Llama-3.1-70B-Instruct-int4-auto-gptq](https://huggingface.co/sofya-ai/Meta-Llama-3.1-70B-Instruct-int4-auto-gptq) |
+| Qwen2-7B      | BF16       | [Qwen2-7B](https://huggingface.co/Qwen/Qwen2-7B) |
 | Qwen2-7B      | w4a16       | [Qwen2-7B](https://huggingface.co/Qwen/Qwen2-7B-Instruct-GPTQ-Int4) |
 | Qwen2-57B-A14B  | BF16      | [Qwen2-57B-A14B-Instruct](https://huggingface.co/Qwen/Qwen2-57B-A14B-Instruct) |
 | Qwen2-72B     | w4a16       | [Qwen2-72B](https://huggingface.co/Qwen/Qwen2-72B) |
@@ -47,7 +48,7 @@ tar -xjvf llama-2-7b-chat-hf.tar.bz2 llama-2-7b-chat-hf
 bunzip2 -c docker-soph_tgi-<TAG>.tar.bz2 | docker load
 ```
 
-如有需要可以手动编译docker镜像
+（可选）如有需要可以手动编译docker镜像
 
 ```shell
 docker build -t soph_tgi:3.1.0-slim -f Dockerfile_sophon_slim .
@@ -197,14 +198,47 @@ curl localhost:8080/v1/chat/completions \
     cd /usr/src/server
     source soph_envsetup.sh
     ```
+3. (可选) 卸载容器中已有的 TGI, 替换为本地代码：
 
-### 编译并安装TGI框架
-```shell
-cd /workspace
-realpath ./text-generation-inference/server > /usr/local/lib/python3.10/dist-packages/text_generation_server.pth #将 TGI 软链到代码库位置，不再使用镜像中的 TGI 代码
-cd text-generation-inference/server
-make gen-server
-```
+    ```shell
+    uv pip uninstall text-generation-server
+    export PYTHONPATH=/workspace/text-generation-inference/server
+    ```
+
+### test_model.py 单测脚本使用说明
+
+`tests/soph_test/test_model.py`脚本用于测试SOPH TGI内LLM推理性能，相关参数如下：
+  - --model-id: 必需参数，指定要加载的模型的路径。
+  - --dtype: 可选参数，指定强制加载的模型的数据类型，可选值为 float16 和 bfloat16, 默认按模型本身配置数据类型加载。
+  - --batch: 可选参数，默认构造单测批次为1。
+  - --input-length: 可选参数，若指定，输入token将被填充为该长度。
+  - --max-new-tokens: 可选参数，指定要生成的最大token数，默认值为 128。
+  - --mode: 可选参数，指定运行模式，可选值为 chat 和 generate，默认值为 generate。
+  - --save-results: 可选参数，指定该参数后，测试结果将保存至 results_RANK.csv 文件中。
+
+#### 对话模式下测试 LLaMA-7B 模型并保存结果:
+
+  ```shell
+  python tests/soph_test/test_model.py --model-id /data/llama-2-7b-chat-hf/ --max-new-tokens=20 --mode chat --save-results
+  ```
+
+#### 生成模式下测试多模态 LLaVA-Next 模型:
+
+  ```shell
+  python tests/soph_test/test_model.py --model-id /data/llava-v1.6-vicuna-7b/ --max-new-tokens=20 --mode generate
+  ```
+
+#### 测试多芯并行推理结果:
+
+  ```shell
+  CHIP_MAP=0,1 torchrun --nproc_per_node 2 --nnodes 1 test_model.py --model-id /data/llama-2-7b-chat-hf/ --max-new-tokens 20 --batch 4 --mode chat --save-results
+  ```
+
+  CHIP_MAP=0,1：环境变量CHIP_MAP用于指定分布式推理需要使用的芯片编号。
+
+  torchrun为PyTorch 提供的分布式启动工具，相关参数含义如下：
+  - --nproc_per_node 2：指定每个节点上启动的进程数目。
+  - --nnodes 1：指定分布式训练或推理的节点数量。
 
 ### 测试Llama2-7b/Qwen2-7b模型推理性能
 

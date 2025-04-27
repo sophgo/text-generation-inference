@@ -26,15 +26,18 @@ TGI模型支持列表
 |                |          | e.co/TheBloke/Llama-2-7B-Chat-GPTQ>`__ |
 +----------------+----------+----------------------------------------+
 | Llama3.1-8B    | w4a16    | `Llama3.1-8B <https://hugg             |
-|                |          | ingface.co/meta-llama/Llama-3-1-8b>`__ |
+|                |          | ingface.co/meta-llama/Llama-3.1-8b>`__ |
 +----------------+----------+----------------------------------------+
 | Llama3.1-70B   | FP16     | `Llama3.1-70B <https://huggi           |
-|                |          | ngface.co/meta-llama/Llama-3-1-70b>`__ |
+|                |          | ngface.co/meta-llama/Llama-3.1-70b>`__ |
 +----------------+----------+----------------------------------------+
 | Llama3.1-70B   | w4a16    | `Lla                                   |
 |                |          | ma-3.1-70B-Instruct-int4-auto-gptq <ht |
 |                |          | tps://huggingface.co/sofya-ai/Meta-Lla |
 |                |          | ma-3.1-70B-Instruct-int4-auto-gptq>`__ |
++----------------+----------+----------------------------------------+
+| Qwen2-7B       | BF16     | `Qwen2-7B <ht                          |
+|                |          | tps://huggingface.co/Qwen/Qwen2-7B>`__ |
 +----------------+----------+----------------------------------------+
 | Qwen2-7B       | w4a16    | `Qwen2-7B <https://huggingface.c       |
 |                |          | o/Qwen/Qwen2-7B-Instruct-GPTQ-Int4>`__ |
@@ -92,11 +95,11 @@ Docker环境
 
    bunzip2 -c docker-soph_tgi-<TAG>.tar.bz2 | docker load
 
-如有需要可以手动编译docker镜像
+（可选）如有需要可以手动编译docker镜像
 
 .. code:: shell
 
-   docker build -t soph_tgi:0.2-slim -f Dockerfile_sophon_slim .
+   docker build -t soph_tgi:3.1.0-slim -f Dockerfile_sophon_slim .
 
 驱动及Runtime环境
 ~~~~~~~~~~~~~~~~~
@@ -143,7 +146,7 @@ Cmodel 推理
      -p 8080:80 \
      -v <DATA_PATH>:/data/llama-2-7b-chat-hf \
      -v /opt/tpuv7:/opt/tpuv7 \
-     soph_tgi:0.2-slim \
+     soph_tgi:3.1.0-slim \
      --model-id /data/llama-2-7b-chat-hf
 
 说明： 1. Cmodel模式下无需映射device，但需要映射 Runtime 目录。 2.
@@ -161,7 +164,7 @@ Device 推理
      -v /dev/:/dev/ \
      -v <DATA_PATH>:/data \
      -v /opt/tpuv7:/opt/tpuv7 \
-     soph_tgi:0.2-slim \
+     soph_tgi:3.1.0-slim \
      --model-id /data/llama-2-7b-chat-hf \
      --num-shard <SHARD_NUM>
 
@@ -247,7 +250,7 @@ Chat模式
                 -v <DATA_PATH>:/data \
                 -v /opt/tpuv7:/opt/tpuv7 \
                 --entrypoint /bin/bash \
-                soph_tgi:0.2-slim
+                soph_tgi:3.1.0-slim
 
 2. 进入docker容器，进入\ ``/usr/src/server``\ 目录并初始化环境：
 
@@ -257,15 +260,54 @@ Chat模式
       cd /usr/src/server
       source soph_envsetup.sh
 
-编译并安装TGI框架
-~~~~~~~~~~~~~~~~~
+3. (可选) 卸载容器中已有的 TGI, 替换为本地代码：
+
+   .. code:: shell
+
+      uv pip uninstall text-generation-server
+      export PYTHONPATH=/workspace/text-generation-inference/server
+
+test_model.py 单测脚本使用说明
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``tests/soph_test/test_model.py``\ 脚本用于测试SOPH
+TGI内LLM推理性能，相关参数如下： - –model-id:
+必需参数，指定要加载的模型的路径。 - –dtype:
+可选参数，指定强制加载的模型的数据类型，可选值为 float16 和 bfloat16,
+默认按模型本身配置数据类型加载。 - –batch:
+可选参数，默认构造单测批次为1。 - –input-length:
+可选参数，若指定，输入token将被填充为该长度。 - –max-new-tokens:
+可选参数，指定要生成的最大token数，默认值为 128。 - –mode:
+可选参数，指定运行模式，可选值为 chat 和 generate，默认值为 generate。 -
+–save-results: 可选参数，指定该参数后，测试结果将保存至 results_RANK.csv
+文件中。
+
+对话模式下测试 LLaMA-7B 模型并保存结果:
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 .. code:: shell
 
-   cd /workspace
-   realpath ./text-generation-inference/server > /usr/local/lib/python3.10/dist-packages/text_generation_server.pth #将 TGI 软链到代码库位置，不再使用镜像中的 TGI 代码
-   cd text-generation-inference/server
-   make gen-server
+   python tests/soph_test/test_model.py --model-id /data/llama-2-7b-chat-hf/ --max-new-tokens=20 --mode chat --save-results
+
+生成模式下测试多模态 LLaVA-Next 模型:
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+.. code:: shell
+
+   python tests/soph_test/test_model.py --model-id /data/llava-v1.6-vicuna-7b/ --max-new-tokens=20 --mode generate
+
+测试多芯并行推理结果:
+^^^^^^^^^^^^^^^^^^^^^
+
+.. code:: shell
+
+   CHIP_MAP=0,1 torchrun --nproc_per_node 2 --nnodes 1 test_model.py --model-id /data/llama-2-7b-chat-hf/ --max-new-tokens 20 --batch 4 --mode chat --save-results
+
+CHIP_MAP=0,1：环境变量CHIP_MAP用于指定分布式推理需要使用的芯片编号。
+
+torchrun为PyTorch 提供的分布式启动工具，相关参数含义如下： -
+–nproc_per_node 2：指定每个节点上启动的进程数目。 - –nnodes
+1：指定分布式训练或推理的节点数量。
 
 测试Llama2-7b/Qwen2-7b模型推理性能
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -533,7 +575,7 @@ Chat模式 VS Generation模式：
 
    .. code:: python
 
-      torch.ops.my_ops.enable_profile(max_record_num, mode) 
+      torch.ops.my_ops.enable_profile(max_record_num, mode)
       # max_record_num = 1e6, mode = 0/1/2
       # ...... ## 待分析代码块_IDX
       torch.ops.my_ops.disable_profile()
@@ -560,7 +602,7 @@ Profile工具
       # 安装
       pip install bigTpuProfile
       # 使用 bigTpuProfile -h 查看可用参数
-      bigTpuProfile cdm_profile_data_devX-X/ result_out --arch BM1690  
+      bigTpuProfile cdm_profile_data_devX-X/ result_out --arch BM1690
       # 可视化结果存储于result_out
 
 GPU上运行TGI
