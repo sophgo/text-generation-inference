@@ -422,8 +422,14 @@ class DeepseekV3Attention(torch.nn.Module):
             *self.kv_a_weight_with_mqa,
             lkv,
             self.weight_block_size)
-        lkv_nope.copy_(lkv[:, :self.kv_lora_rank])
-        key_pe.copy_(lkv[:, self.kv_lora_rank:])
+
+        if seqlen > 1:
+            lkv_nope.copy_(lkv[:, :self.kv_lora_rank])
+            key_pe.copy_(lkv[:, self.kv_lora_rank:])
+        else:
+            lkv_nope = lkv[0, :self.kv_lora_rank]
+            key_pe = lkv[0, self.kv_lora_rank:]
+
         self.kv_a_layernorm(normed_lkv_nope, lkv_nope)
 
         torch.ops.my_ops.latent_attention_fp8(
