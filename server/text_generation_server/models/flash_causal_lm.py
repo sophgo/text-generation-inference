@@ -2202,19 +2202,21 @@ class FlashCausalLM(Model):
 
         # Update values
         # These values can be updated without a GPU -> CPU sync
-        if not prefill or (prefill and finished_prefilling):
-            batch.speculative_ids = speculative_ids
-            batch.position_ids += accepted_ids
-            batch.slot_indices += accepted_ids
+        # if not prefill or (prefill and finished_prefilling):
+        #     batch.speculative_ids = speculative_ids
+        #     logger.warning(f'{batch.position_ids=}, {accepted_ids=}')
+        #     batch.position_ids += accepted_ids
+        #     logger.warning(f'{batch.position_ids=}')
+        #     batch.slot_indices += accepted_ids
         # We do two for loops as the first one can run completely asynchronously from the GPU while for the second
         # one, we need to first do a GPU <-> CPU sync
         # It is faster if we delay this sync for the maximum amount of time
         # For each member of the batch
         # Cumulative length
-        accepted_ids = accepted_ids.cpu()
-        cu_accepted_ids = accepted_ids.new_zeros(accepted_ids.shape[0] + 1, device='cpu')
-        torch.cumsum(accepted_ids, dim=0, out=cu_accepted_ids[1:])
-        cu_accepted_ids = cu_accepted_ids.to(next_input_ids.device)
+
+        cu_accepted_ids = accepted_ids.new_zeros(accepted_ids.shape[0] + 1)
+        cu_accepted_ids[1:] = torch.cumsum(accepted_ids, dim=0)
+
         if current_prefilling_mask[0]:
             cumulative_length = 0
             for i, (
@@ -2247,6 +2249,7 @@ class FlashCausalLM(Model):
                 # If the device does not support triton, we copy one by one
                 if not request_is_prefilling and not has_triton():
                     # Only save tokens if we are done prefilling for this request
+                    # logger.error(f'{i}-{cu_accepted_ids}')
                     batch.all_input_ids_tensor[
                         i,
                         batch.cache_lengths_tensor[i]
@@ -2283,7 +2286,6 @@ class FlashCausalLM(Model):
                 batch.position_ids += accepted_ids.unsqueeze(-1)
             else:
                 batch.position_ids += accepted_ids
-            batch.cache_lengths_tensor += batch.input_lengths_tensor + accepted_ids - 1
             #********************delete this
             # batch.input_lengths_tensor = torch.ones_like(batch.input_lengths_tensor)
             #********************input.dtype != TPUDNN_DTYPE_INT64

@@ -1,7 +1,11 @@
 import importlib
 
 from loguru import logger
-from hf_kernels import load_kernel as hf_load_kernel
+from text_generation_server.utils.import_utils import SYSTEM
+
+if SYSTEM != "sophtpu":
+    # Avoid importing hf_kernels when not needed
+    from hf_kernels import load_kernel as hf_load_kernel
 
 from text_generation_server.utils.log import log_once
 
@@ -11,6 +15,8 @@ def load_kernel(*, module: str, repo_id: str):
     Load a kernel. First try to load it as the given module (e.g. for
     local development), falling back to a locked Hub kernel.
     """
+    if SYSTEM == "sophtpu":
+        return None
     try:
         m = importlib.import_module(module)
         log_once(logger.info, f"Using local module for `{module}`")
