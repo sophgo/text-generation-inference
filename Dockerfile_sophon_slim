@@ -1,4 +1,4 @@
-FROM ghcr.io/huggingface/text-generation-inference:3.1.0 AS builder
+FROM ghcr.io/huggingface/text-generation-inference:3.2.0 AS builder
 
 # soph run
 FROM ubuntu:22.04 AS base
@@ -37,8 +37,8 @@ COPY server server
 
 # Install text-generation-server & depends
 RUN cd server \
-    && uv pip install -e . --no-cache-dir --index-url ${PIP_INDEX_URL} \
-    && uv pip install -r requirements_sophgo.txt --no-cache-dir --index-url ${PIP_INDEX_URL}
+    && uv pip install -r requirements_sophgo.txt --no-cache-dir --index-url ${PIP_INDEX_URL} \
+    && uv pip install -e . --no-cache-dir --index-url ${PIP_INDEX_URL}
 
 # Copy TGI bins
 COPY --from=builder /usr/local/bin/text-generation-* /usr/local/bin/
