@@ -423,6 +423,7 @@ class DeepseekV3Attention(torch.nn.Module):
             lkv,
             self.weight_block_size)
 
+
         if seqlen > 1:
             lkv_nope.copy_(lkv[:, :self.kv_lora_rank])
             key_pe.copy_(lkv[:, self.kv_lora_rank:])
@@ -507,19 +508,21 @@ class DeepseekV3Attention(torch.nn.Module):
         value = self.value[:seqlen]
         paded_value = self.paded_value[:seqlen]
 
-        # if cu_seqlen_prefill is None:
-        #     return self.decode(
-        #         hidden_states,
-        #         cos,
-        #         sin,
-        #         cu_seqlen_prefill,
-        #         kv_cache,
-        #         block_tables,
-        #         slots,
-        #         input_lengths,
-        #         max_s,
-        #         mask,
-        #         attention_output)
+        # TODO: slove the problem of calculation accuracy under multi-batch.
+        # The result will be true, if we turn off the cache for latent_attention_fp8.
+        if cu_seqlen_prefill is None and batch == 1:
+            return self.decode(
+                hidden_states,
+                cos,
+                sin,
+                cu_seqlen_prefill,
+                kv_cache,
+                block_tables,
+                slots,
+                input_lengths,
+                max_s,
+                mask,
+                attention_output)
 
         if self.q_lora_rank is None:
             query = self.q_proj(hidden_states)
@@ -554,14 +557,13 @@ class DeepseekV3Attention(torch.nn.Module):
             # store kv-cache and pe-cache for decode
             if cu_seqlen_prefill is not None:
                 start_pos = 0
-                key_pe_itl = key_pe[:, 0].view(seqlen, 2, self.qk_rope_head_dim // 2).transpose(1, 2).reshape(seqlen, -1)
-                cache_lengths = input_lengths.cpu()
+                cache_lengths = input_lengths
                 for b in range(batch):
                     cache_len = cache_lengths[b].item()
                     if cache_len > self.kv_cache.shape[1]:
                             raise ValueError(f"Cache length {cache_len} exceeds buffer size")
-                    self.kv_cache[b:b+1, :cache_len] = normed_lkv_nope[start_pos : start_pos + cache_len, :]
-                    self.pe_cache[b:b+1, :cache_len] = key_pe_itl[start_pos : start_pos + cache_len]
+                    self.kv_cache[b:b+1, :cache_len].copy_(normed_lkv_nope[start_pos : start_pos + cache_len].unsqueeze(0))
+                    self.pe_cache[b:b+1, :cache_len].copy_(key_pe[start_pos : start_pos + cache_len, 0, ...].unsqueeze(0))
                     start_pos += cache_len
 
         key[..., : self.qk_nope_head_dim] = key_nope.reshape(-1, self.num_heads, self.qk_nope_head_dim)
