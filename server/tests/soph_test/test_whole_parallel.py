@@ -163,8 +163,8 @@ def deepseek_chat_wrapper(question):
     return res
 
 # group model by model structure
-llama_models = ["llama2-7b", "llama3.1-8b"]
-qwen_models = ["qwen2.5-32b", "qwen2.5-14b", "qwen2-7b", "qwen2-57b-a14b", "qwq"]
+llama_models = ["llama2-7b", "llama3-70b", "llama3.1-8b"]
+qwen_models = ["qwen2.5-32b", "qwen2.5-14b", "qwen2-7b", "qwen2-72b", "qwen2-57b-a14b", "qwq"]
 deepseek_models = ["deepseek_v2", "deepseek_v3"]
 # decide the chat wrapper by model type
 CHAT_WRAPPER = {model: llama_chat_wrapper for model in llama_models}
