@@ -48,7 +48,7 @@ COPY third-party third-party
 
 RUN cd third-party \
  && tar -xzvf torch-tpu*.tar.gz \
- && uv pip install ./dist/torch_tpu*.whl \
+ && uv pip install ./dist/torch_tpu*_x86_64.whl \
  && dpkg -i ./tpuv7-runtime-emulator*_amd64.deb \
  && rm -rf *
 
