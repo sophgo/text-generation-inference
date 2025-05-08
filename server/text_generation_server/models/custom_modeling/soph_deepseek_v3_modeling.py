@@ -588,8 +588,8 @@ class DeepseekV3Attention(torch.nn.Module):
             save_slots = slots.unsqueeze(1)
             fetch_slots = block_tables
             torch.ops.my_ops.paged_attention(attention_output[1], query, key, paded_value, kv_cache.key, kv_cache.value,
-                                             cos, sin, input_lengths, save_slots, fetch_slots, mask,
-                                             self.qk_rope_head_dim, block_tables.size(1), max_s, block_size, self.softmax_scale, 3)
+                                             cos, sin, input_lengths, None, save_slots, fetch_slots, mask, self.qk_rope_head_dim,
+                                             block_tables.size(1), block_tables.size(1), max_s, block_size, self.softmax_scale, 3)
 
         attention_output[2].copy_(attention_output[1][..., : self.value_head_size])
         torch.ops.my_ops.mm_w8a16_dq_forward(
