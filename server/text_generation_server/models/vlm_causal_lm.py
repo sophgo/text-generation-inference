@@ -24,8 +24,14 @@ from text_generation_server.utils.log import log_master
 from text_generation_server.utils.import_utils import SYSTEM
 from transformers import AutoProcessor
 from text_generation_server.layers.attention import Seqlen
-from text_generation_server.models.metadata_kernels import block_tables_to_ragged
-
+# from text_generation_server.models.metadata_kernels import block_tables_to_ragged
+try:
+    from text_generation_server.models.metadata_kernels import (
+        block_tables_to_ragged,
+    )
+except ImportError:
+    # has_triton = lambda : False
+    block_tables_to_ragged = None
 tracer = trace.get_tracer(__name__)
 
 IDEFICS2_FAKE_TOKEN = "<fake_token_around_image>"
@@ -465,6 +471,7 @@ class VlmCausalLM(FlashCausalLM):
             slots = batch.slots[batch.slot_indices]
             input_lengths = batch.input_lengths_tensor
             cache_lengths_tensor = batch.cache_lengths_tensor
+            all_input_lengths = batch.input_lengths_tensor + batch.cache_lengths_tensor
             max_s = batch.max_current_length
             lm_head_indices = batch.prefill_head_indices
 
@@ -508,6 +515,7 @@ class VlmCausalLM(FlashCausalLM):
                 seqlen = Seqlen(
                     input_lengths=input_lengths,
                     cache_lengths=cache_lengths_tensor,
+                    all_input_lengths=all_input_lengths,
                     cu_seqlen_q=cu_seqlen_prefill,
                     max_q=batch.max_input_length,
                     max_k=batch.max_current_length,

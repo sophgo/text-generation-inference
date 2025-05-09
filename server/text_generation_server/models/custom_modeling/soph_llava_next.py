@@ -11,6 +11,9 @@ from text_generation_server.models.custom_modeling.vlm import (
     load_text_model,
     load_vision_model,
 )
+from text_generation_server.layers.attention.common import (
+    Seqlen
+)
 from text_generation_server.layers import (
     TensorParallelColumnLinear,
     TensorParallelRowLinear,
@@ -169,7 +172,7 @@ class LlavaNextForConditionalGeneration(nn.Module):
         kv_cache: List[Tuple[torch.Tensor, torch.Tensor]],
         block_tables: torch.Tensor,
         slots: torch.Tensor,
-        input_lengths: torch.Tensor,
+        seqlen: torch.Tensor,
         max_s: int,
         prefill_cache_indices: Optional[torch.Tensor],
         lm_head_indices: Optional[torch.Tensor] = None,
@@ -178,7 +181,9 @@ class LlavaNextForConditionalGeneration(nn.Module):
         pixel_attention_mask=None,
         image_sizes: Optional[torch.Tensor] = None,
         adapter_data: Optional[torch.Tensor] = None,
+        image_grid_thw: Optional[torch.LongTensor] = None,
     ):
+        input_lengths = seqlen.all_input_lengths if isinstance(seqlen, Seqlen) else seqlen
         if input_ids.dtype != torch.int32:
             input_ids = input_ids.to(torch.int32)
         # input_ids_cpu = input_ids.cpu()
@@ -273,11 +278,9 @@ class LlavaNextForConditionalGeneration(nn.Module):
                     )
                 new_image_features.append(image_feature)
             image_features = torch.stack(new_image_features, dim=0)
-            # logger.info(f"***input_ids: {input_ids.shape}, {input_ids.cpu()} ***")
             inputs_embeds = self._merge_input_ids_with_image_features(
                 input_ids, inputs_embeds, image_features
             )
-        # logger.info(f"***inputs_embeds: {inputs_embeds.shape}, {inputs_embeds.cpu()} ***")
         hidden_states = self.text_model.model(
             inputs_embeds=inputs_embeds,
             position_ids=position_ids,
@@ -285,17 +288,13 @@ class LlavaNextForConditionalGeneration(nn.Module):
             kv_cache=kv_cache,
             block_tables=block_tables,
             slots=slots,
-            input_lengths=input_lengths,
+            input_lengths = input_lengths,
             max_s=max_s,
             true_max_s=max_s,
             prefill_cache_indices=None,
             adapter_data=adapter_data,
         )
         if lm_head_indices is not None:
-            # logger.info(f"***lm_head_indices: {lm_head_indices.cpu()}, hi dden_states.shape:{hidden_states.shape}***")
             hidden_states = hidden_states[lm_head_indices]
-        # else:
-            # logger.info(f"***lm_head_indices is None, hidden_states.shape:{hidden_states.shape}***")
         logits, speculative_logits = self.text_model.lm_head(hidden_states)
-        # logger.info(f"***logits is None:{logits is None}; speculative_logits is None: {speculative_logits is None} ***")
         return logits, speculative_logits
