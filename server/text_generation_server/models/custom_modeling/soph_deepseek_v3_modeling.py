@@ -508,9 +508,7 @@ class DeepseekV3Attention(torch.nn.Module):
         value = self.value[:seqlen]
         paded_value = self.paded_value[:seqlen]
 
-        # TODO: slove the problem of calculation accuracy under multi-batch.
-        # The result will be true, if we turn off the cache for latent_attention_fp8.
-        if cu_seqlen_prefill is None and batch == 1:
+        if cu_seqlen_prefill is None:
             return self.decode(
                 hidden_states,
                 cos,
