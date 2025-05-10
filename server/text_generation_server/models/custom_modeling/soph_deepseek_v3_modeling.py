@@ -396,14 +396,14 @@ class DeepseekV3Attention(torch.nn.Module):
         attention_output,
     ):
         seqlen = hidden_states.shape[0]
-        lquery = self.lquery[:seqlen]
-        normed_lquery = self.normed_lquery[:seqlen]
-        lkv = self.lkv[:seqlen]
-        normed_lkv_nope = self.normed_lkv_nope[:seqlen]
+        lquery = attention_output["lquery"]# self.lquery[:seqlen]
+        normed_lquery = attention_output["normed_lquery"]# self.normed_lquery[:seqlen]
+        lkv = attention_output["lkv"]# self.lkv[:seqlen]
+        normed_lkv_nope = attention_output["normed_lkv_nope"]# self.normed_lkv_nope[:seqlen]
 
-        lkv_nope = self.lkv_nope[:seqlen]
-        normed_lkv_nope = self.normed_lkv_nope[:seqlen]
-        key_pe = self.key_pe_nontile[:seqlen]
+        lkv_nope = attention_output["lkv_nope"]# self.lkv_nope[:seqlen]
+        normed_lkv_nope = attention_output["normed_lkv_nope"]# self.normed_lkv_nope[:seqlen]
+        key_pe = attention_output["key_pe_nontile"]# self.key_pe_nontile[:seqlen]
 
         if self.q_lora_rank is None:
             query = self.q_proj(hidden_states)
@@ -434,7 +434,7 @@ class DeepseekV3Attention(torch.nn.Module):
         self.kv_a_layernorm(normed_lkv_nope, lkv_nope)
 
         torch.ops.my_ops.latent_attention_fp8(
-            attention_output[2],
+            attention_output["attn_out"],
             query,
             normed_lkv_nope,
             key_pe,
@@ -462,15 +462,15 @@ class DeepseekV3Attention(torch.nn.Module):
 
         # output proj
         torch.ops.my_ops.mm_w8a16_dq_forward(
-            attention_output[2].reshape(-1, self.num_heads * self.value_head_size),
+            attention_output["attn_out"].reshape(-1, self.num_heads * self.value_head_size),
             self.o_proj_weight.weight,
             self.o_proj_weight.weight_scale,
-            attention_output[3],
+            attention_output["o_proj_out"],
             self.weight_block_size)
 
         if self.process_group.size() > 1:
-            torch.distributed.all_reduce(attention_output[3], group=self.process_group)
-        return attention_output[3]
+            torch.distributed.all_reduce(attention_output["o_proj_out"], group=self.process_group)
+        return attention_output["o_proj_out"]
 
     def forward(
         self,
@@ -487,7 +487,7 @@ class DeepseekV3Attention(torch.nn.Module):
         attention_output,
     ):
         seqlen = hidden_states.shape[0]
-        self.update_buffer(seqlen, hidden_states.device)
+        # self.update_buffer(seqlen, hidden_states.device)
 
         # register kv-cache buffer and pe-cache buffer, {batch, seqlen, kv_lora_rank}
         batch = input_lengths.shape[0]
@@ -497,16 +497,16 @@ class DeepseekV3Attention(torch.nn.Module):
             self.pe_cache = torch.empty(batch, self.max_cache_size, self.qk_rope_head_dim,
                                         device=hidden_states.device, dtype=hidden_states.dtype)
 
-        lquery = self.lquery[:seqlen]
-        normed_lquery = self.normed_lquery[:seqlen]
-        query = self.query[:seqlen]
-        lkv_nope = self.lkv_nope[:seqlen]
-        normed_lkv_nope = self.normed_lkv_nope[:seqlen]
-        key_nope = self.key_nope[:seqlen]
-        key_pe = self.key_pe[:seqlen]
-        key = self.key[:seqlen]
-        value = self.value[:seqlen]
-        paded_value = self.paded_value[:seqlen]
+        lquery = attention_output["lquery"]# self.lquery[:seqlen]
+        normed_lquery = attention_output["normed_lquery"]# self.normed_lquery[:seqlen]
+        query = attention_output["query"]# self.query[:seqlen]
+        lkv_nope = attention_output["lkv_nope"]# self.lkv_nope[:seqlen]
+        normed_lkv_nope = attention_output["normed_lkv_nope"]# self.normed_lkv_nope[:seqlen]
+        key_nope = attention_output["key_nope"]# self.key_nope[:seqlen]
+        key_pe = attention_output["key_pe"]# self.key_pe[:seqlen]
+        key = attention_output["key"]# self.key[:seqlen]
+        value = attention_output["value"]# self.value[:seqlen]
+        paded_value = attention_output["padded_value"]# self.paded_value[:seqlen]
 
         if cu_seqlen_prefill is None:
             return self.decode(
@@ -578,29 +578,29 @@ class DeepseekV3Attention(torch.nn.Module):
             # prefill
             save_slots = block_tables
             fetch_slots = None
-            torch.ops.my_ops.llama_attention(attention_output[1], query, key, paded_value, kv_cache.key, kv_cache.value,
+            torch.ops.my_ops.llama_attention(attention_output["padded_attn_out"], query, key, paded_value, kv_cache.key, kv_cache.value,
                                               None, None, input_lengths, save_slots, fetch_slots, mask,
                                               block_tables.size(1), max_s, block_size, self.softmax_scale, 2)
         else :
             # decode
             save_slots = slots.unsqueeze(1)
             fetch_slots = block_tables
-            torch.ops.my_ops.paged_attention(attention_output[1], query, key, paded_value, kv_cache.key, kv_cache.value,
+            torch.ops.my_ops.paged_attention(attention_output["padded_attn_out"], query, key, paded_value, kv_cache.key, kv_cache.value,
                                              cos, sin, input_lengths, None, save_slots, fetch_slots, mask, self.qk_rope_head_dim,
                                              block_tables.size(1), block_tables.size(1), max_s, block_size, self.softmax_scale, 3)
 
-        attention_output[2].copy_(attention_output[1][..., : self.value_head_size])
+        attention_output["attn_out"].copy_(attention_output["padded_attn_out"][..., : self.value_head_size])
         torch.ops.my_ops.mm_w8a16_dq_forward(
-            attention_output[2].reshape(-1, self.num_heads * self.value_head_size),
+            attention_output["attn_out"].reshape(-1, self.num_heads * self.value_head_size),
             self.o_proj_weight.weight,
             self.o_proj_weight.weight_scale,
-            attention_output[3],
+            attention_output["o_proj_out"],
             self.weight_block_size)
 
         if self.process_group.size() > 1:
-            torch.distributed.all_reduce(attention_output[3], group=self.process_group)
+            torch.distributed.all_reduce(attention_output["o_proj_out"], group=self.process_group)
 
-        return attention_output[3]
+        return attention_output["o_proj_out"]
 
 class DeepseekV3MLP(nn.Module):
     def __init__(self, prefix, config, weights):
@@ -930,6 +930,9 @@ class DeepseekV3Model(torch.nn.Module):
         self.num_heads = self.layers[0].self_attn.num_heads
         self.num_key_value_heads = self.layers[0].self_attn.num_key_value_heads
         self.num_experts_per_tok = config.num_experts_per_tok
+        self.q_lora_rank = config.q_lora_rank
+        self.kv_lora_rank = config.kv_lora_rank
+        self.qk_nope_head_dim = config.qk_nope_head_dim
 
         self.qk_rope_head_dim = config.qk_rope_head_dim
         self.rotary_emb = PositionRotaryEmbedding.static(
@@ -960,11 +963,24 @@ class DeepseekV3Model(torch.nn.Module):
         residual = None
         if self.mlp_buffer is None or hidden_states.shape[0] != self.mlp_buffer.shape[0]:
             self.rms_buffer = torch.empty_like(hidden_states)
-            self.attn_buffer = []
-            self.attn_buffer.append(hidden_states.new_empty(hidden_states.shape[0], (self.num_heads + 2 * self.num_key_value_heads) * self.head_size))
-            self.attn_buffer.append(hidden_states.new_empty((hidden_states.shape[0], self.num_heads, self.head_size)))
-            self.attn_buffer.append(hidden_states.new_empty((hidden_states.shape[0], self.num_heads, self.value_head_size)))
-            self.attn_buffer.append(torch.empty_like(hidden_states))
+            self.attn_buffer = {}
+            seqlen = hidden_states.shape[0]
+            self.attn_buffer["padded_attn_out"] = hidden_states.new_empty((seqlen, self.num_heads, self.head_size))
+            self.attn_buffer["attn_out"] = hidden_states.new_empty((seqlen, self.num_heads, self.value_head_size))
+            self.attn_buffer["o_proj_out"] = torch.empty_like(hidden_states)
+            # {lquery, normed_lquery, query, key, lkv_nope, normed_lkv_nope, key_nope, key_pe, value, paded_value}
+            self.attn_buffer["lquery"] = hidden_states.new_empty((seqlen, self.q_lora_rank))
+            self.attn_buffer["normed_lquery"] = hidden_states.new_empty((seqlen, self.q_lora_rank))
+            self.attn_buffer["query"] = hidden_states.new_empty((seqlen, self.num_heads * self.head_size))
+            self.attn_buffer["key"] = hidden_states.new_empty((seqlen, self.num_heads, self.head_size))
+            self.attn_buffer["lkv_nope"] = hidden_states.new_empty((seqlen, self.kv_lora_rank))
+            self.attn_buffer["normed_lkv_nope"] = hidden_states.new_empty((seqlen, self.kv_lora_rank))
+            self.attn_buffer["key_pe"] = hidden_states.new_empty((seqlen, self.num_heads * self.qk_rope_head_dim))
+            self.attn_buffer["key_nope"] = hidden_states.new_empty((seqlen, self.num_heads * self.qk_nope_head_dim))
+            self.attn_buffer["lkv"] = hidden_states.new_empty((seqlen, self.kv_lora_rank + self.qk_rope_head_dim))
+            self.attn_buffer["key_pe_nontile"] = hidden_states.new_empty((seqlen, self.qk_rope_head_dim))
+            self.attn_buffer["value"] = hidden_states.new_empty((seqlen, self.num_heads * self.value_head_size))
+            self.attn_buffer["padded_value"] = torch.zeros(seqlen, self.num_heads, self.head_size, device=default_device).to(default_dtype)
 
             self.mlp_buffer = torch.empty_like(hidden_states)
             self.gathered_experts_out_buf = torch.empty(
