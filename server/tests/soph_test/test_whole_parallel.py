@@ -225,21 +225,23 @@ def defatult_multi_batch_pb(num_request, mode="chat"):
 
 
 def test_whole_model(batches=1, model_id="llama", model_path='/data', quantize=None, mode="chat"):
+    if 'deepseek_v3' == model_id:
+        global DECODE_TOKEN_LEN
+        DECODE_TOKEN_LEN = 0
+
     logger.info(f"Model id: {model_id}, Quantize: {quantize}, Batch: {batches}")
     model = default_llama_model(model_id, quantize, model_path)
     chat_token_num = CHAT_WRAPPER_TOKEN_NUM[model_id] if (mode == "chat") else 0
     num_blocks = max(1024,(math.ceil((CONTEXT_LEN + DECODE_TOKEN_LEN + chat_token_num) / BLOCK_SIZE) * batches))
     enable_profile = soph_config.ENABLE_PROFILE
     book_keeping = soph_config.PROFILE_BOOK_KEEPING
-    decode_only = soph_config.PROFILE_DECODE_ONLY
+    profile_starting_token = soph_config.PROFILE_STARTING_TOKEN
     max_record_num = int(1e6)
 
     for it in range(2):
         if it > 0:
             logger.info('Sleep for 2')
             time.sleep(2)
-            if not decode_only and enable_profile:
-                torch.ops.my_ops.enable_profile(max_record_num, book_keeping)
         # logger.info(f"---------Iteration: {it}; TP2, CONTEXT_LEN={CONTEXT_LEN_list[it]}; DECODE_TOKEN_LEN={DECODE_TOKEN_LEN_list[it]}; Batch = {BATCH_list[it]}; {model_id}--------")
         cache_manager = model.init_kv_cache(
             num_blocks,
@@ -254,9 +256,21 @@ def test_whole_model(batches=1, model_id="llama", model_path='/data', quantize=N
             batch_pb, model.tokenizer, model.dtype, model.device
         )
 
+        if 'deepseek_v3' == model_id:
+            batch, max_len = next_batch.all_input_ids_tensor.shape
+            all_input_ids_tensor = torch.zeros(
+                (batch, max_len + soph_config.DECODE_TOKEN_LEN), dtype=torch.int32, device='cpu')
+            all_input_ids_tensor[:, :max_len] = next_batch.all_input_ids_tensor.to('cpu')
+            next_batch.all_input_ids_tensor = all_input_ids_tensor.to('tpu')
+            for stopping_criteria in next_batch.stopping_criterias:
+                stopping_criteria.max_new_tokens += soph_config.DECODE_TOKEN_LEN
+
         generated_text = {}
         time_list = []
-        for i in range(DECODE_TOKEN_LEN):
+        for i in range(soph_config.DECODE_TOKEN_LEN):
+            if it > 0 and enable_profile and i >= profile_starting_token:
+                torch.ops.my_ops.enable_profile(max_record_num, book_keeping)
+
             os.environ['TOKEN_IDX'] = str(i)
             generate_start = time.time_ns()
             generations, next_batch, (forward_ns, decode_ns) = model.generate_token(
@@ -269,8 +283,6 @@ def test_whole_model(batches=1, model_id="llama", model_path='/data', quantize=N
                     generated_text[generation.request_id] = generation.tokens.texts[0]
                 else:
                     generated_text[generation.request_id] += generation.tokens.texts[0]
-            if decode_only and it > 0 and enable_profile and i == 0:
-                torch.ops.my_ops.enable_profile(max_record_num, book_keeping)
             logger.info(f"Token {i} {[g.tokens.texts[0] for g in generations]}")
             if next_batch is None:
                 break

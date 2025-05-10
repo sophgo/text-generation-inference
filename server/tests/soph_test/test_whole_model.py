@@ -211,7 +211,7 @@ def test_whole_model(
     num_blocks = max(1024, (math.ceil((CONTEXT_LEN + DECODE_TOKEN_LEN + chat_token_num) / BLOCK_SIZE) * batches))
     enable_profile = soph_config.ENABLE_PROFILE
     book_keeping = soph_config.PROFILE_BOOK_KEEPING
-    decode_only = soph_config.PROFILE_DECODE_ONLY
+    profile_starting_token = soph_config.PROFILE_STARTING_TOKEN
     max_record_num = int(1e6)
 
     import torch_tpu
@@ -220,8 +220,6 @@ def test_whole_model(
         if it > 0:
             time.sleep(2)
             torch_tpu.tpu.optimer_utils.OpTimer_reset()
-            if not decode_only and enable_profile:
-                torch.ops.my_ops.enable_profile(max_record_num, book_keeping)
         cache_manager = model.init_kv_cache(
             num_blocks,
             model.num_layers,
@@ -237,6 +235,9 @@ def test_whole_model(
         generated_text = {}
         time_list = []
         for i in range(DECODE_TOKEN_LEN):
+            if it > 0 and enable_profile and i >= profile_starting_token:
+                torch.ops.my_ops.enable_profile(max_record_num, book_keeping)
+
             os.environ["TOKEN_IDX"] = str(i)
             generate_start = time.time_ns()
             generations, next_batch, (forward_ns, decode_ns) = model.generate_token(
@@ -249,8 +250,6 @@ def test_whole_model(
                     generated_text[generation.request_id] = generation.tokens.texts[0]
                 else:
                     generated_text[generation.request_id] += generation.tokens.texts[0]
-            if decode_only and enable_profile and it > 0 and i == 0:
-                torch.ops.my_ops.enable_profile(max_record_num, book_keeping)
             logger.info(f"Token {i} {[g.tokens.texts[0] for g in generations]}")
             if next_batch is None:
                 break

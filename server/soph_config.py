@@ -18,7 +18,7 @@ CONTEXT_LEN = int(os.getenv("CONTEXT_LEN", "6"))
 MAX_IMG_TOKEN = int(os.getenv("MAX_IMG_TOKEN", "3000")) # max token num of image part for vlms, used for calulating kv cache blocks
 ENABLE_PROFILE = int(os.getenv("ENABLE_PROFILE", "0"))
 PROFILE_BOOK_KEEPING = int(os.getenv("PROFILE_BOOK_KEEPING", "1"))
-PROFILE_DECODE_ONLY = int(os.getenv("PROFILE_DECODE_ONLY", "1"))
+PROFILE_STARTING_TOKEN = int(os.getenv("PROFILE_STARTING_TOKEN", "1"))
 
 MAX_TOTAL_TOKENS = int(os.getenv('MAX_TOTAL_TOKENS', '4046'))
 MAX_PREFILL_TOKENS = int(os.getenv('MAX_PREFILL_TOKENS', '4096'))
