@@ -1386,8 +1386,13 @@ class FlashCausalLM(Model):
                 num_kv_heads = getattr(config, "n_head", None)
         if num_kv_heads is None:
             raise ValueError("Cannot get the number of key/value heads")
+
+        num_ranks = self.process_group.size()
+        if soph_config.SIMULATE_RANK_NUM > 1:
+            num_ranks = soph_config.SIMULATE_RANK_NUM
+
         self.num_kv_heads = (
-            num_kv_heads // self.process_group.size()
+            num_kv_heads // num_ranks
             if num_kv_heads > 1
             else num_kv_heads
         )
