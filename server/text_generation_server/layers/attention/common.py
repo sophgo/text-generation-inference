@@ -7,7 +7,6 @@ from typing import Optional
 class Seqlen:
     input_lengths: torch.Tensor
     cache_lengths: torch.Tensor
-    all_input_lengths: torch.Tensor
     cu_seqlen_q: Optional[torch.Tensor]
     cu_seqlen_k: Optional[torch.Tensor]
     max_q: int
@@ -17,14 +16,12 @@ class Seqlen:
         self,
         input_lengths,
         cache_lengths,
-        all_input_lengths,
         cu_seqlen_q=None,
         max_q=None,
         max_k=None,
     ):
         self.input_lengths = input_lengths
         self.cache_lengths = cache_lengths
-        self.all_input_lengths = all_input_lengths
         device = self.input_lengths.device
         shape = self.input_lengths.shape
         if cu_seqlen_q is None:
@@ -37,14 +34,12 @@ class Seqlen:
         else:
             assert max_q is not None
         assert max_k is not None
-        cu_seqlen_k = torch.zeros(shape[-1] + 1, device='cpu', dtype=torch.int32)
+        cu_seqlen_k = torch.zeros(shape[-1] + 1, device=device, dtype=torch.int32)
 
         # cuda graphs don't like this and this is necessary to clamp within mistral
         # Although FA2 might not want the clamping
         # cu_seqlen_k[0] = 0
-        # cu_seqlen_k = cu_seqlen_k.to('cpu')
-        torch.cumsum(all_input_lengths, -1, out=cu_seqlen_k[1:])
-        # cu_seqlen_k = cu_seqlen_k.to(device)
+        torch.cumsum(self.input_lengths+self.cache_lengths, -1, out=cu_seqlen_k[1:])
 
         self.cu_seqlen_q = cu_seqlen_q
         self.cu_seqlen_k = cu_seqlen_k

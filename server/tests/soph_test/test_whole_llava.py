@@ -63,6 +63,7 @@ def default_llava_model(model_pth):
         quantize=None,
         speculate=None,
         dtype="float16",
+        kv_cache_dtype=None,
         trust_remote_code=False,
         max_input_tokens=1024,
     )
@@ -131,7 +132,7 @@ def test_whole_model(model_pth, img_pth, question, max_new_tokens, batches):
     logger.info(f"***num_blocks assigned for KV cache: {num_blocks}")
     enable_profile = soph_config.ENABLE_PROFILE
     book_keeping = soph_config.PROFILE_BOOK_KEEPING
-    decode_only = soph_config.PROFILE_DECODE_ONLY
+    # decode_only = soph_config.PROFILE_DECODE_ONLY
     max_record_num = int(1e6)
 
     for iter in range(2):

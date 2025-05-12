@@ -324,6 +324,7 @@ class DeepseekV2Attention(torch.nn.Module):
         block_tables: torch.Tensor,
         slots: torch.Tensor,
         input_lengths,
+        cache_lengths,
         max_s: int,
         mask,
         attention_output,
@@ -372,17 +373,19 @@ class DeepseekV2Attention(torch.nn.Module):
         if cu_seqlen_prefill is not None:
             # prefill
             save_slots = block_tables
-            fetch_slots = None
-            torch.ops.my_ops.llama_attention(attention_output[1], query, key, value, kv_cache.key, kv_cache.value,
-                                              None, None, input_lengths, save_slots, fetch_slots, mask,
-                                              block_tables.size(1), max_s, block_size, self.softmax_scale, 2)
+            fetch_slots = block_tables
+            slots_size = save_slots.size(1)
+            fetch_size = save_slots.size(1)
+            torch.ops.my_ops.paged_attention(attention_output[1], query, key, value, kv_cache.key, kv_cache.value,
+                                              cos, sin, input_lengths, cache_lengths, save_slots, fetch_slots, mask,
+                                              value.size(-1), slots_size, fetch_size, max_s, block_size, self.softmax_scale, 2)
         else :
             # decode
             save_slots = slots.unsqueeze(1)
             fetch_slots = block_tables
             #paded_cos = torch.empty(cos.shape[0], cos.shape[1], self.head_size, dtype=cos.dtype, device=cos.device)
             torch.ops.my_ops.llama_attention(attention_output[1], query, key, value, kv_cache.key, kv_cache.value,
-                                             None, None, input_lengths, save_slots, fetch_slots, mask,
+                                             None, None, input_lengths+cache_lengths, save_slots, fetch_slots, mask,
                                              block_tables.size(1), max_s, block_size, self.softmax_scale, 3)
         # Remove padding.
         # attention_output[1] = attention_output[1][..., : self.value_head_size].contiguous()
@@ -570,6 +573,7 @@ class DeepseekV2Layer(nn.Module):
         block_tables: torch.Tensor,
         slots: torch.Tensor,
         input_lengths,
+        cache_lengths,
         max_s: int,
         mask,
         attn_buffer,
@@ -592,6 +596,7 @@ class DeepseekV2Layer(nn.Module):
             block_tables,
             slots,
             input_lengths,
+            cache_lengths,
             max_s,
             mask,
             attn_buffer
@@ -675,6 +680,7 @@ class DeepseekV2Model(torch.nn.Module):
         block_tables: torch.Tensor,
         slots: torch.Tensor,
         input_lengths: torch.Tensor,
+        cache_lengths: torch.Tensor,
         max_s: int,
     ) -> torch.Tensor:
         hidden_states = self.embed_tokens(input_ids)
@@ -711,9 +717,9 @@ class DeepseekV2Model(torch.nn.Module):
         sin = sin.repeat(1, 1, 2).to(default_device)
 
          # mask
-        mask = None
-        if cu_seqlen_prefill is not None:
-            mask = torch.triu(torch.full((max_s, max_s), -65504.0, dtype=default_dtype), diagonal=1).to(default_device)
+        mask = None   # do not generate mask, cause llama_attention generate mask in kernel
+        # if cu_seqlen_prefill is not None:
+        #     mask = torch.triu(torch.full((max_s, max_s), -65504.0, dtype=default_dtype), diagonal=1).to(default_device)
 
         residual = None
         # import pdb
@@ -729,6 +735,7 @@ class DeepseekV2Model(torch.nn.Module):
                 block_tables,
                 slots,
                 input_lengths,
+                cache_lengths,
                 max_s,
                 mask,
                 attn_buffer,
@@ -772,10 +779,8 @@ class FlashDeepseekV2ForCausalLM(torch.nn.Module):
         lm_head_indices: Optional[torch.Tensor] = None,
         adapter_data: Optional[torch.Tensor] = None,
     ) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
-        if input_ids.dtype != torch.int32:
-            input_ids = input_ids.to(torch.int32)
         input_lengths = seqlen.input_lengths if isinstance(seqlen, Seqlen) else seqlen
-        input_lengths = input_lengths.to('cpu')
+        cache_lengths = seqlen.cache_lengths if isinstance(seqlen, Seqlen) else seqlen
 
         hidden_states = self.model(
             input_ids,
@@ -785,6 +790,7 @@ class FlashDeepseekV2ForCausalLM(torch.nn.Module):
             block_tables,
             slots,
             input_lengths,
+            cache_lengths,
             max_s,
         )
         if lm_head_indices is not None:

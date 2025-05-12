@@ -865,7 +865,9 @@ class FlashDeepseekV3ForCausalLM(torch.nn.Module):
     ) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
         if input_ids.dtype != torch.int32:
             input_ids = input_ids.to(torch.int32)
-        input_lengths = seqlen.all_input_lengths if isinstance(seqlen, Seqlen) else seqlen
+        input_lengths = seqlen.input_lengths if isinstance(seqlen, Seqlen) else seqlen
+        cache_lengths = seqlen.cache_lengths if isinstance(seqlen, Seqlen) else seqlen
+        input_lengths = input_lengths + cache_lengths
 
         hidden_states = self.model(
             input_ids,

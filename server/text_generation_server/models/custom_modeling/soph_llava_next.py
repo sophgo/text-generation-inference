@@ -183,7 +183,9 @@ class LlavaNextForConditionalGeneration(nn.Module):
         adapter_data: Optional[torch.Tensor] = None,
         image_grid_thw: Optional[torch.LongTensor] = None,
     ):
-        input_lengths = seqlen.all_input_lengths if isinstance(seqlen, Seqlen) else seqlen
+        input_lengths = seqlen.input_lengths if isinstance(seqlen, Seqlen) else seqlen
+        cache_lengths = seqlen.cache_lengths if isinstance(seqlen, Seqlen) else seqlen
+
         if input_ids.dtype != torch.int32:
             input_ids = input_ids.to(torch.int32)
         # input_ids_cpu = input_ids.cpu()
@@ -289,6 +291,7 @@ class LlavaNextForConditionalGeneration(nn.Module):
             block_tables=block_tables,
             slots=slots,
             input_lengths = input_lengths,
+            cache_lengths = cache_lengths,
             max_s=max_s,
             true_max_s=max_s,
             prefill_cache_indices=None,

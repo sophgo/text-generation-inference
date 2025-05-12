@@ -471,7 +471,6 @@ class VlmCausalLM(FlashCausalLM):
             slots = batch.slots[batch.slot_indices]
             input_lengths = batch.input_lengths_tensor
             cache_lengths_tensor = batch.cache_lengths_tensor
-            all_input_lengths = batch.input_lengths_tensor + batch.cache_lengths_tensor
             max_s = batch.max_current_length
             lm_head_indices = batch.prefill_head_indices
 
@@ -515,7 +514,6 @@ class VlmCausalLM(FlashCausalLM):
                 seqlen = Seqlen(
                     input_lengths=input_lengths,
                     cache_lengths=cache_lengths_tensor,
-                    all_input_lengths=all_input_lengths,
                     cu_seqlen_q=cu_seqlen_prefill,
                     max_q=batch.max_input_length,
                     max_k=batch.max_current_length,
