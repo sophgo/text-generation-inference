@@ -225,14 +225,13 @@ def defatult_multi_batch_pb(num_request, mode="chat"):
 
 
 def test_whole_model(batches=1, model_id="llama", model_path='/data', quantize=None, mode="chat"):
-    if 'deepseek_v3' == model_id:
-        global DECODE_TOKEN_LEN
-        DECODE_TOKEN_LEN = 0
-
     logger.info(f"Model id: {model_id}, Quantize: {quantize}, Batch: {batches}")
     model = default_llama_model(model_id, quantize, model_path)
     chat_token_num = CHAT_WRAPPER_TOKEN_NUM[model_id] if (mode == "chat") else 0
     num_blocks = max(1024,(math.ceil((CONTEXT_LEN + DECODE_TOKEN_LEN + chat_token_num) / BLOCK_SIZE) * batches))
+    if 'deepseek_v3' == model_id:
+        # TODO: setup num_blocks while turn on paged-attention
+        num_blocks = 0
     enable_profile = soph_config.ENABLE_PROFILE
     book_keeping = soph_config.PROFILE_BOOK_KEEPING
     profile_starting_token = soph_config.PROFILE_STARTING_TOKEN
@@ -255,15 +254,6 @@ def test_whole_model(batches=1, model_id="llama", model_path='/data', quantize=N
         next_batch = FlashCausalLMBatch.from_pb(
             batch_pb, model.tokenizer, model.dtype, model.device
         )
-
-        if 'deepseek_v3' == model_id:
-            batch, max_len = next_batch.all_input_ids_tensor.shape
-            all_input_ids_tensor = torch.zeros(
-                (batch, max_len + soph_config.DECODE_TOKEN_LEN), dtype=torch.int32, device='cpu')
-            all_input_ids_tensor[:, :max_len] = next_batch.all_input_ids_tensor.to('cpu')
-            next_batch.all_input_ids_tensor = all_input_ids_tensor.to('tpu')
-            for stopping_criteria in next_batch.stopping_criterias:
-                stopping_criteria.max_new_tokens += soph_config.DECODE_TOKEN_LEN
 
         generated_text = {}
         time_list = []
