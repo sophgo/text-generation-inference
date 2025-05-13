@@ -1,6 +1,6 @@
 ## 项目介绍
 
-本项目基于 [TGI v3.1.0](https://github.com/huggingface/text-generation-inference/releases/tag/v3.1.0)，支持在 Sophon TPU SG2260 上运行 Llama, Qwen 等主流大语言模型。
+本项目基于 [TGI v3.2.0](https://github.com/huggingface/text-generation-inference/releases/tag/v3.2.0)，支持在 Sophon TPU SG2260 上运行 Llama, Qwen 等主流大语言模型。
 
 ### Release 地址
 
@@ -25,6 +25,7 @@ TGI项目代码、docker镜像、主要模型权重/数据集等资源在 FTP �
 | QwQ-32B       | w4a16       | [QwQ-32B-AWQ](https://huggingface.co/Qwen/QwQ-32B-AWQ) |
 | LLaVa-Next 7B | BF16        | [llava-v1.6-vicuna-7b](https://huggingface.co/liuhaotian/llava-v1.6-vicuna-7b) |
 | LLaVa-Next 13B| BF16        | [llava-v1.6-vicuna-13b-hf](https://huggingface.co/llava-hf/llava-v1.6-vicuna-13b-hf) |
+| Qwen2.5-VL 7B | BF16        | [Qwen2.5-VL-7B-Instruct](https://huggingface.co/Qwen/Qwen2.5-VL-7B-Instruct) |
 
 **注释**：
 - `FP16` 和 `BF16` 均为16位浮点数格式，但具体编码方式不同。

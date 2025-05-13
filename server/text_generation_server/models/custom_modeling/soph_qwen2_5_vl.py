@@ -1019,7 +1019,8 @@ class Qwen2_5VLForConditionalGeneration(nn.Module):
                 ).squeeze(0)
                 inputs_embeds[input_ids == self.image_token_id] = image_embeds
 
-        input_lengths = seqlen.all_input_lengths if isinstance(seqlen, Seqlen) else seqlen
+        input_lengths = seqlen.input_lengths if isinstance(seqlen, Seqlen) else seqlen
+        cache_lengths = seqlen.cache_lengths if isinstance(seqlen, Seqlen) else seqlen
         
         hidden_states = self.text_model(
             input_ids=input_ids,
@@ -1031,6 +1032,7 @@ class Qwen2_5VLForConditionalGeneration(nn.Module):
             slots=slots,
             # seqlen=seqlen,
             input_lengths=input_lengths,
+            cache_lengths=cache_lengths,
             max_s=max_s,
             true_max_s=max_s,
             prefill_cache_indices=prefill_cache_indices,
