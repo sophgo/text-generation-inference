@@ -1534,7 +1534,7 @@ def get_model(
                 revision=revision,
                 quantize=quantize,
                 speculator=speculator,
-                dtype=dtype,
+                dtype=dtype if dtype is not None else torch.bfloat16,
                 trust_remote_code=trust_remote_code,
                 lora_adapter_ids=lora_adapter_ids,
             )
