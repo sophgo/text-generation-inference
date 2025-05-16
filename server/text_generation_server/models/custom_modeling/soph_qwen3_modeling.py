@@ -460,11 +460,19 @@ class Qwen3ForCausalLM(torch.nn.Module):
             prefix = f"{prefix}.model"
 
         self.model = Qwen3Model(prefix, config, weights)
-        self.lm_head = SpeculativeHead.load(
-            config,
-            prefix="lm_head",
-            weights=weights,
-        )
+
+        if config.tie_word_embeddings:
+            self.lm_head = SpeculativeHead.load(
+                config,
+                prefix=f"{prefix}.embed_tokens",
+                weights=weights,
+            )
+        else:
+            self.lm_head = SpeculativeHead.load(
+                config,
+                prefix="lm_head",
+                weights=weights,
+            )
         self.max_past = config.sliding_window
         self.max_past_tensor = (
             torch.tensor(config.sliding_window, device=weights.device)
