@@ -622,11 +622,8 @@ class Qwen2_5VisionModel(nn.Module):
             stride=kernel_size,
             bias=False,
         )
-        # self.patch_embedding.weight = nn.Parameter(
-        #     weights.get_tensor(f"{prefix}.patch_embed.proj.weight"), requires_grad=False
-        # )
         self.patch_embedding.weight = nn.Parameter(
-            weights.get_tensor(f"{prefix}.patch_embed.proj.weight").to(torch.float32), requires_grad=False
+            weights.get_tensor(f"{prefix}.patch_embed.proj.weight"), requires_grad=False
         )
 
         head_dim = config.hidden_size // config.num_heads
@@ -778,6 +775,9 @@ class Qwen2_5VisionModel(nn.Module):
         patch_shape = (seq_len // self.spatial_merge_unit, self.spatial_merge_unit, -1)
         og_shape = (seq_len, -1)
 
+        window_index = window_index.to(hidden_states.device)
+        rotary_pos_emb = rotary_pos_emb.to(hidden_states.device)
+
         hidden_states = hidden_states.view(patch_shape)[window_index, :, :].view(
             og_shape
         )
@@ -918,9 +918,11 @@ class Qwen2_5VLForConditionalGeneration(nn.Module):
         dtype = input_ids.dtype
         input_ids_len = input_ids.shape[0]
 
-        vision_starts = torch.where(input_ids == vision_start_token_id)[0]
+        # vision_starts = torch.where(input_ids == vision_start_token_id)[0]
         # vision_ends = torch.where(input_ids == vision_end_token_id)[0]
-        vision_ends = torch.where(input_ids.cpu() == vision_end_token_id)[0].to(vision_starts.device)
+        input_ids_cpu = input_ids.cpu()
+        vision_starts = torch.where(input_ids_cpu == vision_start_token_id)[0].to(input_ids.device)
+        vision_ends = torch.where(input_ids_cpu == vision_end_token_id)[0].to(input_ids.device)
         vision_segments = torch.stack((vision_starts, vision_ends), dim=1)
         prev_vision_end = torch.cat(
             [torch.zeros(1, device=vision_ends.device, dtype=dtype), vision_ends[:-1]]
@@ -936,10 +938,11 @@ class Qwen2_5VLForConditionalGeneration(nn.Module):
         else:
             vision_widths_max = torch.zeros(1, device=image_grid_thw.device, dtype=dtype)
         # vision_segment_lengths = vision_widths_max + text_lengths_between_vision
-        vision_segment_lengths = vision_widths_max + text_lengths_between_vision.cpu()
+        text_lengths_between_vision_cpu = text_lengths_between_vision.cpu()
+        vision_segment_lengths = vision_widths_max + text_lengths_between_vision_cpu
         vision_segment_lengths = vision_segment_lengths.cumsum(dim=0)
         # text_segment_lengths = vision_segment_lengths - text_lengths_between_vision
-        text_segment_lengths = vision_segment_lengths - text_lengths_between_vision.cpu()
+        text_segment_lengths = vision_segment_lengths - text_lengths_between_vision_cpu
 
         # create position ids for each vision segment based on the image grid
         llm_pos_ids_list = []
@@ -962,7 +965,7 @@ class Qwen2_5VLForConditionalGeneration(nn.Module):
         text_ranges = [
             torch.arange(seq_len, device=device).view(1, -1).expand(3, -1)
             + text_segment_lengths[i]
-            for i, seq_len in enumerate(text_lengths_between_vision)
+            for i, seq_len in enumerate(text_lengths_between_vision_cpu)
         ]
 
         full_llm_pos_ids_list = [

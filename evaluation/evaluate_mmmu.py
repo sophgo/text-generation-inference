@@ -25,9 +25,8 @@ git lfs pull
 python evaluate_mmmu.py -d ${pwd}/MMMU
 """
 
-### 在容器内执行，ip设为0.0.0.0；否则设为本机ip
-# local_url_ip  = '0.0.0.0'
-local_url_ip  = '172.26.84.133'
+local_url_ip  = '0.0.0.0'
+# local_url_ip  = '172.26.88.208'
 local_url_port = 5000
 local_url_dir = "/tmp/MMMU_images"
 
@@ -331,7 +330,16 @@ if __name__ == "__main__":
     group.add_argument("--ip", "-i", type=str, default="0.0.0.0")
     group.add_argument("--port", "-p", type=str, default="8080")
 
+    group.add_argument("--local_ip", type=str, default="0.0.0.0")
+    group.add_argument("--local_port", type=int, default=5000)
+    group.add_argument("--local_path", type=str, default="/tmp/MMMU_images")
+
     args = parser.parse_args()
+    local_url_dir = args.local_path
+    local_url_ip = args.local_ip
+    local_url_port = args.local_port
+
+
     answers_list = []
     question_list = []
 
@@ -390,42 +398,42 @@ if __name__ == "__main__":
     time_end = time.time()
     print(f"time cost: {time_end - time_start:.3f} s")
 
-    if args.save_results:
-        path = os.path.join(os.getcwd(), "results")
-        if not os.path.exists(path):
-            os.mkdir(path)
+    # if args.save_results:
+    path = os.path.join(os.getcwd(), "results")
+    if not os.path.exists(path):
+        os.mkdir(path)
 
-        logger.info(f"Saving results to results/output.csv...")
-        results = {
-            "model_path": "/data/Qwen2.5-VL-7B-Instruct",
-            "dataset_path": args.eval_data_path,
-            "dataset_type": "MMMU",
-            "batch_size": 1,
-            "tp_size": 1,
-            "backend": "TGI",
-            "shot_num": args.num_few_shot if args.few_shot else 0,
-            "max_tokens": 15000,
-            "max_seq_len": 1,
-            "accuracy": str(acc)+"%"
-        }
+    logger.info(f"Saving results to results/output.csv...")
+    results = {
+        "model_path": "/data/Qwen2.5-VL-7B-Instruct",
+        "dataset_path": args.eval_data_path,
+        "dataset_type": "MMMU",
+        "batch_size": 1,
+        "tp_size": 1,
+        "backend": "TGI",
+        "shot_num": args.num_few_shot if args.few_shot else 0,
+        "max_tokens": 15000,
+        "max_seq_len": 1,
+        "accuracy": str(acc)+"%"
+    }
 
-        #保存提问和对应回答为csv文件
-        with open("results/output.csv", mode="w", newline="", encoding="utf-8") as file:
-            writer = csv.writer(file)
-            writer.writerow(["Question", "Answer"])
-            for ans, q in zip(answers_list, question_list):
-                writer.writerow([q, ans])
+    #保存提问和对应回答为csv文件
+    with open("results/output.csv", mode="w", newline="", encoding="utf-8") as file:
+        writer = csv.writer(file)
+        writer.writerow(["Question", "Answer"])
+        for ans, q in zip(answers_list, question_list):
+            writer.writerow([q, ans])
 
-        # 使用 json.dumps 生成格式化后的 JSON 字符串
-        json_data = json.dumps(results, indent=4, ensure_ascii=False)
-        current_time = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    # 使用 json.dumps 生成格式化后的 JSON 字符串
+    json_data = json.dumps(results, indent=4, ensure_ascii=False)
+    current_time = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    
+    # 将 JSON 字符串写入文件
+    output_file = os.path.join(path, f"{current_time}.json")
+    with open(output_file, "w", encoding="utf-8") as f:
+        f.write(json_data)
         
-        # 将 JSON 字符串写入文件
-        output_file = os.path.join(path, f"{current_time}.json")
-        with open(output_file, "w", encoding="utf-8") as f:
-            f.write(json_data)
-            
-        print(f"结果已写出到{output_file}")
+    print(f"结果已写出到{output_file}")
 
 ### 先运行None保存本地图片，然后再通过服务运行
 ### python evaluate_mmmu.py -d /home/share/models/MMMU --auto_downscale -n None
