@@ -100,6 +100,10 @@ def default_llava_model(path):
     dtype = "float16"
     if 'qwen' in path.lower():
         dtype = "bfloat16"
+    
+    ### TODO: Fix qwen2.5-vl bf16
+    if 'qwen2.5-vl' in path.lower():
+        dtype = "float16"
 
     model = get_model(
         model_id=path,
@@ -173,7 +177,7 @@ def defatult_multi_batch_pb(num_request, img_pth, question, prompt_header, promp
     return batch_pb
 
 
-def test_whole_model(model_path, img_pth, question, batches):
+def test_whole_vlm(model_path, img_pth, question, batches):
     model_type = get_model_type(model_path)
 
     model = default_llava_model(model_path)
@@ -191,6 +195,7 @@ def test_whole_model(model_path, img_pth, question, batches):
     for iter in range(2):
         if iter > 0:
             time.sleep(2)
+            logger.info('Sleep for 2')
             torch_tpu.tpu.synchronize()
             torch_tpu.tpu.optimer_utils.OpTimer_reset()
             if enable_profile and i >= profile_starting_token:
@@ -233,6 +238,7 @@ def test_whole_model(model_path, img_pth, question, batches):
         for key in generated_text.keys():
             logger.info(f"rank: {RANK}, Batch {key}: {generated_text[key]}")
         logger.warning(f'FTL: {time_list[0] / 1000**2:.1f}ms, TPS: {batches / np.mean(time_list[1:]) * 1000**3 if len(time_list)>2 else -1:.1f}')
+        logger.warning(f'TTFT: {time_list[0] /1000**3:.3f}s, TPOT: {np.mean(time_list[1:]) /1000**3:.3f}s, Throughput: {batches / np.mean(time_list[1:]) *1000**3 if len(time_list)>2 else -1:.1f}, TPS: {1/ np.mean(time_list[1:]) *1000**3 if len(time_list)>2 else -1:.1f}')
         
         del cache_manager
         logger.info(f"-----------------------------")
@@ -245,7 +251,7 @@ def main_test():
     parser.add_argument('--text', type=str, default="", help='Prompt text for the image')
     parser.add_argument('--batch', '-b', type=int, default=1, help='Number of batches to generate')
     args = parser.parse_args()
-    test_whole_model(model_path=args.model_id, img_pth=args.image, question=args.text, batches=args.batch)
+    test_whole_vlm(model_path=args.model_id, img_pth=args.image, question=args.text, batches=args.batch)
 
 if __name__ == "__main__":
     main_test()

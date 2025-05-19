@@ -478,7 +478,7 @@ class VlmCausalLM(FlashCausalLM):
         if self.model.config.model_type in {"qwen2_vl", "qwen2_5_vl"}:
             if position_ids.dim() == 1 and batch.prefilling:
                 position_ids = self.model.get_position_ids(
-                    input_ids, batch.image_grid_thw
+                    input_ids, batch.image_grid_thw, batch_size=len(input_lengths)
                 )
                 batch.position_ids = position_ids
 

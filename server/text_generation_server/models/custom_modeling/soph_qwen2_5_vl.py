@@ -387,14 +387,10 @@ def rotate_half(x):
 
 
 def apply_rotary_pos_emb_vision(
-    tensor: torch.Tensor, freqs: torch.Tensor
+    tensor: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor
 ) -> torch.Tensor:
     orig_dtype = tensor.dtype
     tensor = tensor.float()
-    cos = freqs.cos()
-    sin = freqs.sin()
-    cos = cos.unsqueeze(1).repeat(1, 1, 2).unsqueeze(0).float()
-    sin = sin.unsqueeze(1).repeat(1, 1, 2).unsqueeze(0).float()
     output = (tensor * cos) + (rotate_half(tensor) * sin)
     output = output.to(orig_dtype)
     return output
@@ -415,7 +411,26 @@ class Qwen2_5VLAttention(nn.Module):
             num_heads=self.num_heads,
             num_key_value_heads=self.num_heads,
         )
-        self.qkv.linear.bias = weights.get_sharded(f"{prefix}.qkv.bias", dim=0)
+        ### Fix bias for TP
+        rank = weights.process_group.rank()
+        world_size = weights.process_group.size()
+        if world_size > 1:
+            bias_full = weights.get_tensor(f"{prefix}.qkv.bias")
+            block_sizes = [config.hidden_size, config.hidden_size, config.hidden_size]
+            block_offset = 0
+            local_bias = []
+            for block_size in block_sizes:
+                assert (
+                    block_size % world_size == 0
+                ), f"Prepacked tensor cannot be sharded across {world_size} shards"
+                shard_block_size = block_size // world_size
+                start = rank * shard_block_size
+                stop = (rank + 1) * shard_block_size
+                local_bias.append( bias_full[block_offset + start : block_offset + stop] )
+                block_offset += block_size
+            self.qkv.linear.bias = torch.cat(local_bias, dim=0).to(self.qkv.linear.weight.device)
+        else:
+            self.qkv.linear.bias = weights.get_sharded(f"{prefix}.qkv.bias", dim=0)
 
         self.proj = TensorParallelRowLinear.load(
             config,
@@ -429,9 +444,9 @@ class Qwen2_5VLAttention(nn.Module):
         self,
         hidden_state: torch.Tensor,
         cu_seqlens: torch.Tensor,
-        rotary_pos_emb: torch.Tensor,
+        cos: torch.Tensor,
+        sin: torch.Tensor,
         max_seqlen: int,
-        attention_mask: torch.Tensor,
         attention_output: torch.Tensor
     ) -> torch.Tensor:
         # apply the qkv linear layer to the hidden state
@@ -442,6 +457,7 @@ class Qwen2_5VLAttention(nn.Module):
 
         # reshape the query, key, and value tensors
         _shape = (
+            1,
             hidden_state.shape[0],
             self.num_heads,
             self.embed_dim // self.num_heads,
@@ -450,23 +466,19 @@ class Qwen2_5VLAttention(nn.Module):
         key   = key  .view(*_shape)
         value = value.view(*_shape)
 
-        # apply rotary positional embeddings
-        query = apply_rotary_pos_emb_vision(query.unsqueeze(0), rotary_pos_emb)
-        key   = apply_rotary_pos_emb_vision(key  .unsqueeze(0), rotary_pos_emb)
-
         # calc maximum sequence length for any batch
-        query = query.contiguous()
-        key   = key  .contiguous()
-        value = value.unsqueeze(0).contiguous()
         causal = False
 
         # execute flash attention
         if SYSTEM == "sophtpu":
-            torch.ops.my_ops.llava_attention(attention_output.reshape(query.shape),
-                                    query,
-                                    key,
-                                    value,
-                                    attention_mask,
+            for i in range(1, len(cu_seqlens)):
+                torch.ops.my_ops.llava_attention(attention_output[:,cu_seqlens[i - 1] : cu_seqlens[i]],
+                                    query[:,cu_seqlens[i - 1] : cu_seqlens[i]],
+                                    key  [:,cu_seqlens[i - 1] : cu_seqlens[i]],
+                                    value[:,cu_seqlens[i - 1] : cu_seqlens[i]],
+                                    cos  [:,cu_seqlens[i - 1] : cu_seqlens[i]],
+                                    sin  [:,cu_seqlens[i - 1] : cu_seqlens[i]],
+                                    None,
                                     self.softmax_scale)
             attn_output = attention_output
         elif SYSTEM == "ipex":
@@ -527,32 +539,21 @@ class Qwen2_5VLVisionMLP(nn.Module):
             config.intermediate_size // weights.process_group.size()
         )
 
-        self.up = TensorParallelColumnLinear.load(
-            prefix=f"{prefix}.up_proj", weights=weights, config=config, bias=True
-        )
-        self.gate = TensorParallelColumnLinear.load(
-            prefix=f"{prefix}.gate_proj", weights=weights, config=config, bias=True
-        )
-        self.down = TensorParallelRowLinear.load(
-            prefix=f"{prefix}.down_proj", weights=weights, config=config, bias=True
-        )
-
-        # self.up_weight   = weights.get_sharded(f"{prefix}.up_proj.weight", dim=0)
-        # self.gate_weight = weights.get_sharded(f"{prefix}.gate_proj.weight", dim=0)
-        # self.down_weight = weights.get_sharded(f"{prefix}.down_proj.weight", dim=1).transpose(0,1).contiguous()
-        # self.process_group = weights.process_group
+        self.process_group = weights.process_group
+        self.up_weight   = weights.get_sharded(f"{prefix}.up_proj.weight", dim=0)
+        self.up_weight_bias = weights.get_sharded(f"{prefix}.up_proj.bias", dim=0)
+        self.gate_weight = weights.get_sharded(f"{prefix}.gate_proj.weight", dim=0)
+        self.gate_weight_bias = weights.get_sharded(f"{prefix}.gate_proj.bias", dim=0)
+        self.down_weight = weights.get_sharded(f"{prefix}.down_proj.weight", dim=1).transpose(0,1).contiguous()
+        self.down_weight_bias = None
+        if weights.process_group.rank() == 0:
+            self.down_weight_bias = weights.get_tensor(f"{prefix}.down_proj.bias")
 
     def forward(self, hidden_states: torch.Tensor, mlp_buffer: torch.Tensor) -> torch.Tensor:
-        gate_states = self.gate(hidden_states)
-        up_states = self.up(hidden_states)
-        activated_states = self.activation_fn(gate_states) * up_states
-        down_states = self.down(activated_states)
-        return down_states
-        
-        # torch.ops.my_ops.llama_mlp_forward(hidden_states, self.up_weight, self.gate_weight, self.down_weight, None, None, None, mlp_buffer, False)
-        # if self.process_group.size() > 1:
-        #     torch.distributed.all_reduce(mlp_buffer, group=self.process_group)
-        # return mlp_buffer
+        torch.ops.my_ops.llama_mlp_forward(hidden_states, self.up_weight, self.gate_weight, self.down_weight, self.up_weight_bias, self.gate_weight_bias, self.down_weight_bias, None, None, None, mlp_buffer, False)
+        if self.process_group.size() > 1:
+            torch.distributed.all_reduce(mlp_buffer, group=self.process_group)
+        return mlp_buffer
 
 class Qwen2_5VLVisionBlock(nn.Module):
     def __init__(self, prefix, config, weights):
@@ -580,10 +581,10 @@ class Qwen2_5VLVisionBlock(nn.Module):
         )
 
     def forward(
-        self, hidden_states, residual, cu_seqlens, rotary_pos_emb, max_seqlen, attention_mask, attn_buffer, mlp_buffer, rms_buffer
+        self, hidden_states, residual, cu_seqlens, cos, sin, max_seqlen, attn_buffer, mlp_buffer, rms_buffer
     ) -> torch.Tensor:
         self.norm1(rms_buffer, hidden_states, residual)
-        attn_out = self.attn(rms_buffer, cu_seqlens, rotary_pos_emb, max_seqlen, attention_mask, attn_buffer)
+        attn_out = self.attn(rms_buffer, cu_seqlens, cos, sin, max_seqlen, attn_buffer)
         self.norm2(rms_buffer, hidden_states, attn_out)
         mlp_out = self.mlp(rms_buffer, mlp_buffer)
         return hidden_states, mlp_out
@@ -601,12 +602,17 @@ class Qwen2_5VLPatchMerger(nn.Module):
         self.w1 = weights.get_sharded(f"{prefix}.mlp.0.weight", dim=0).transpose(0,1).contiguous()
         self.b1 = weights.get_sharded(f"{prefix}.mlp.0.bias",   dim=0)
         self.w2 = weights.get_sharded(f"{prefix}.mlp.2.weight", dim=1).transpose(0,1).contiguous()
-        self.b2 = weights.get_sharded(f"{prefix}.mlp.2.bias",   dim=0)
+        self.b2 = None
+        self.process_group = weights.process_group
+        if weights.process_group.rank() == 0:
+            self.b2 = weights.get_tensor(f"{prefix}.mlp.2.bias").contiguous()
 
     def forward(self, hidden_states, residual, rms_buffer, mlp_out) -> torch.Tensor:
         self.patch_merger_ln_q(rms_buffer, hidden_states, residual)
         rms_buffer = rms_buffer.view(1, -1, self.hidden_size)
         torch.ops.my_ops.llava_mlp(rms_buffer, self.w1, self.w2, self.b1, self.b2, mlp_out)
+        if self.process_group.size() > 1:
+            torch.distributed.all_reduce(mlp_out, group=self.process_group)
         return mlp_out.squeeze(0)
 
 class Qwen2_5VisionModel(nn.Module):
@@ -771,6 +777,7 @@ class Qwen2_5VisionModel(nn.Module):
         rotary_pos_emb_full = torch.outer(seq, self.inv_freq)
         rotary_pos_emb = rotary_pos_emb_full[pos_ids].flatten(1)
         window_index, cu_window_seqlens = self.get_window_index(grid_thw)
+        reverse_indices = torch.argsort(window_index).to(hidden_states.device)
         seq_len = hidden_states.shape[0]
         patch_shape = (seq_len // self.spatial_merge_unit, self.spatial_merge_unit, -1)
         og_shape = (seq_len, -1)
@@ -785,7 +792,8 @@ class Qwen2_5VisionModel(nn.Module):
             og_shape
         )
 
-        rotary_pos_emb = rotary_pos_emb.to(device=hidden_states.device)
+        cos = rotary_pos_emb.cos().to(hidden_states.dtype).unsqueeze(1).repeat(1, 1, 2).unsqueeze(0)#.float().contiguous()
+        sin = rotary_pos_emb.sin().to(hidden_states.dtype).unsqueeze(1).repeat(1, 1, 2).unsqueeze(0)#.float().contiguous()
 
         cu_window_seqlens = torch.tensor(
             cu_window_seqlens,
@@ -801,19 +809,9 @@ class Qwen2_5VisionModel(nn.Module):
         cu_seqlens = F.pad(cu_seqlens, (1, 0), value=0)
         max_seqlen = torch.max(cu_seqlens[1:] - cu_seqlens[:-1])
 
-        attention_mask = torch.full([1, seq_len, seq_len], torch.finfo(torch.float16).min, device=cu_seqlens.device, dtype=torch.float16)
-        for i in range(1, len(cu_seqlens)):
-            attention_mask[..., cu_seqlens[i - 1] : cu_seqlens[i], cu_seqlens[i - 1] : cu_seqlens[i]] = 0
-        attention_mask = attention_mask.to(hidden_states.device).to(hidden_states.dtype)
-
-        window_attention_mask = torch.full([1, seq_len, seq_len], torch.finfo(torch.float16).min, device=cu_seqlens.device, dtype=torch.float16)
-        for i in range(1, len(cu_window_seqlens)):
-            window_attention_mask[..., cu_window_seqlens[i - 1] : cu_window_seqlens[i], cu_window_seqlens[i - 1] : cu_window_seqlens[i]] = 0
-        window_attention_mask = window_attention_mask.to(hidden_states.device).to(hidden_states.dtype)
-
         if self.mlp_buffer is None or hidden_states.shape[0] != self.mlp_buffer.shape[0]:
             self.mlp_buffer = torch.empty_like(hidden_states)
-            self.attn_buffer = self.mlp_buffer.new_empty((hidden_states.shape[0], self.embed_dim))
+            self.attn_buffer = self.mlp_buffer.new_empty((1, hidden_states.shape[0], self.blocks[0].attn.num_heads, self.blocks[0].attn.head_dim))
             self.rms_buffer = torch.empty_like(hidden_states)
         mlp_buffer = self.mlp_buffer
         rms_buffer = self.rms_buffer
@@ -827,18 +825,17 @@ class Qwen2_5VisionModel(nn.Module):
             # that are applied at specific layers.
             if layer_num in self.fullatt_block_indexes:
                 cu_seqlens_now = cu_seqlens
-                mask_now = attention_mask
             else:
                 cu_seqlens_now = cu_window_seqlens
-                mask_now = window_attention_mask
 
             hidden_states, residual = block(
-                hidden_states, residual, cu_seqlens_now, rotary_pos_emb, max_seqlen, mask_now, attn_buffer, mlp_buffer, rms_buffer
+                hidden_states, residual, cu_seqlens_now, cos, sin, max_seqlen, attn_buffer, mlp_buffer, rms_buffer
             )
 
         # apply the final patch merger to the hidden states
         hidden_states = self.merger(hidden_states, residual, rms_buffer, merger_out)
-        reverse_indices = torch.argsort(window_index)
+        # reverse_indices = torch.argsort(window_index)
+        # reverse_indices = torch.argsort(window_index.cpu()).to(hidden_states.device)
         hidden_states = hidden_states[reverse_indices, :]
 
         return hidden_states
@@ -898,12 +895,18 @@ class Qwen2_5VLForConditionalGeneration(nn.Module):
         self,
         input_ids: torch.Tensor,
         image_grid_thw: Optional[torch.Tensor] = None,
+        batch_size: Optional[int] = 1,
     ) -> torch.Tensor:
+        if batch_size > 1:
+            ### Avoid regradding multi-batch as single batch
+            ### Tmp think all batches are same
+            input_ids = input_ids[:input_ids.shape[0]//batch_size]
+
         if image_grid_thw is None:
             return (
-                torch.arange(input_ids.shape[0], device=input_ids.device)
+                torch.arange(input_ids.shape[0]//batch_size, device=input_ids.device)
                 .unsqueeze(1)
-                .repeat(1, 3)
+                .repeat(batch_size, 3)
             )
         origin_device = input_ids.device
         if input_ids.dtype != torch.int32:
@@ -928,15 +931,12 @@ class Qwen2_5VLForConditionalGeneration(nn.Module):
             [torch.zeros(1, device=vision_ends.device, dtype=dtype), vision_ends[:-1]]
         )
         text_lengths_between_vision = vision_segments[:, 0] - prev_vision_end + 1
-        if image_grid_thw.shape[0]>1:
-            vision_widths_max = torch.cat(
-                [
-                    torch.zeros(1, device=image_grid_thw.device, dtype=dtype),
-                    image_grid_thw[:-1, 2] // spatial_merge_size,
-                ]
-            )
-        else:
-            vision_widths_max = torch.zeros(1, device=image_grid_thw.device, dtype=dtype)
+        vision_widths_max = torch.cat(
+            [
+                torch.zeros(1, device=image_grid_thw.device, dtype=dtype),
+                image_grid_thw[:-1, 2] // spatial_merge_size,
+            ]
+        )
         # vision_segment_lengths = vision_widths_max + text_lengths_between_vision
         text_lengths_between_vision_cpu = text_lengths_between_vision.cpu()
         vision_segment_lengths = vision_widths_max + text_lengths_between_vision_cpu
@@ -982,7 +982,10 @@ class Qwen2_5VLForConditionalGeneration(nn.Module):
             torch.cat(full_llm_pos_ids_list, dim=1).reshape(3, -1).transpose(0, 1)
         )
         position_ids = position_ids.to(origin_device).to(torch.int32)
-        return position_ids
+
+        if batch_size > 1:
+            position_ids = position_ids.repeat(batch_size,1)
+        return position_ids.contiguous()
 
     def forward(
         self,

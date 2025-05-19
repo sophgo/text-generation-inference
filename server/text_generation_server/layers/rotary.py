@@ -605,15 +605,21 @@ class RotaryPositionEmbeddingMultimodalSections(PositionRotaryEmbedding):
         # cos = self._cos_cached[position_ids].gather(1, self._sections[:slen])
         # sin = self._sin_cached[position_ids].gather(1, self._sections[:slen])
 
+        true_len = min(slen, max_s)
+        sec = self._sections[:true_len]
+        if slen != true_len:
+            ### Fix multi-batch
+            sec = sec.repeat(slen//true_len, 1, 1)
+        sec = sec.cpu().to(torch.int64)
+
         x_ids = position_ids.cpu()
-        sec_cpu = self._sections[:slen].cpu().to(torch.int64)
 
         x = self._cos_cached.cpu()
         x = x[x_ids]
-        cos = x.gather(1, sec_cpu)
+        cos = x.gather(1, sec)
 
         x = self._sin_cached.cpu()
         x = x[x_ids]
-        sin = x.gather(1, sec_cpu)
+        sin = x.gather(1, sec)
 
         return cos, sin
