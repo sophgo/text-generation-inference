@@ -14,9 +14,9 @@ parser.add_argument(
     type=str,
     required=True,
     choices=["llama2-70b", "llama2-7b", "llama3-70b", "llama3.1-8b",
-             "qwen2-72b", "qwen2.5-32b", "qwen2.5-14b", "qwen2-7b",  "qwen2-57b-a14b", "qwen3-32b", "qwq", 
-             "deepseek_v2", "deepseek_v3"],
-    help="Model name to test (e.g., llama2-70b, llama2-7b, llama3-70b, llama3.1-8b, qwen2-72b, qwen2.5-32b, qwen2.5-14b, qwen2-7b, qwen2-57b-a14b, qwen3-32b, deepseek_v2, deepseek_v3, qwq",
+             "qwen2-72b", "qwen2.5-32b", "qwen2.5-14b", "qwen2-7b",  "qwen2-57b-a14b", "qwen3-32b", "qwq",
+             "deepseek_v2", "deepseek_v3", "deepseek_r1"],
+    help="Model name to test (e.g., llama2-70b, llama2-7b, llama3-70b, llama3.1-8b, qwen2-72b, qwen2.5-32b, qwen2.5-14b, qwen2-7b, qwen2-57b-a14b, qwen3-32b, deepseek_v2, deepseek_v3, deepseek_r1, qwq",
 )
 parser.add_argument(
     "--quantize",
@@ -116,6 +116,9 @@ def default_llama_model(model, quantize, path):
             "gptq": {"model_id": "DeepSeek-V3", "dtype": "bfloat16"},
             "default": {"model_id": "DeepSeek-V3", "dtype": "bfloat16"},
         },
+        "deepseek_r1": {
+            "default": {"model_id": "DeepSeek-R1", "dtype": "bfloat16"},
+        },
     }
     model_info = model_configs.get(model, {}).get(quantize, model_configs.get(model, {}).get("default"))
 
@@ -170,7 +173,7 @@ def deepseek_chat_wrapper(question):
 # group model by model structure
 llama_models = ["llama2-7b", "llama3-70b", "llama3.1-8b"]
 qwen_models = ["qwen2.5-32b", "qwen2.5-14b", "qwen2-7b", "qwen2-72b", "qwen2-57b-a14b", "qwen3-32b", "qwq"]
-deepseek_models = ["deepseek_v2", "deepseek_v3"]
+deepseek_models = ["deepseek_v2", "deepseek_v3", "deepseek_r1"]
 # decide the chat wrapper by model type
 CHAT_WRAPPER = {model: llama_chat_wrapper for model in llama_models}
 CHAT_WRAPPER.update({model: qwen_chat_wrapper for model in qwen_models})
@@ -234,7 +237,7 @@ def test_whole_model(batches=1, model_id="llama", model_path='/data', quantize=N
     model = default_llama_model(model_id, quantize, model_path)
     chat_token_num = CHAT_WRAPPER_TOKEN_NUM[model_id] if (mode == "chat") else 0
     num_blocks = max(1024,(math.ceil((CONTEXT_LEN + DECODE_TOKEN_LEN + chat_token_num) / BLOCK_SIZE) * batches))
-    if 'deepseek_v3' == model_id:
+    if 'deepseek_v3' == model_id or 'deepseek_r1' == model_id:
         # TODO: setup num_blocks while turn on paged-attention
         num_blocks = 0
     enable_profile = soph_config.ENABLE_PROFILE
