@@ -407,6 +407,36 @@ Chat模式 VS Generation模式：
 - Chat模式会生成整个推理过程，包含答案选项。
 
 
+## Prefix-Caching功能测试
+
+### 功能介绍
+
+Prefix-Caching的核心思想是缓存系统提示和历史对话中的 KV Cache，以便在后续请求中复用，从而减少首次 Token 的计算开销。在长系统提示以及多轮对话的场景下，当一个新的请求到来的时候，通过前缀匹配查找新的请求是否命中缓存，如果命中了缓存，会复用KV Cache来完成这次请求。因此Prefix-Caching能够实现跨请求的 KV Cache 复用，从而显著提升 prefill 的性能，并降低新一轮请求的首次 Token 计算时间（Time To First Token，TTFT）。
+
+### 测试方法
+
+1. 启动推理服务
+
+首先进入docker并使用text-generation-launcher启动推理服务，打开Prefix-Caching功能，关闭指令缓存(排除指令缓存带来的性能收益)。以Qwen2-7B模型为例：
+
+```shell
+PREFIX_CACHING=1 DISABLE_CACHE=1 text-generation-launcher --model-id /data/Qwen2-7B-Instruct --hostname 127.0.0.1 -p 8020
+```
+
+2. 运行测试脚本
+
+当服务成功Connected后，打开一个新的终端并进入同一个docker，运行测试脚本。
+
+设计了4个测试问题，分别放在long_question_1.txt，long_question_2.txt，long_question_3.txt，long_question_4.txt文件中。这4个问题以同一篇文章作为背景，在文章末尾给出4个简短的问题。为了模拟长系统提示以及多轮对话的场景，运行脚本将4个测试问题按照顺序发送到推理服务中：
+
+```shell
+cd /workspace/text-generation-inference/evaluation/test_prefix_caching/
+bash emulate_1_user_prefix.sh
+```
+其中，在测试脚本中首先发送了一个短问题long_question_0.txt，作用是排除第一次启动服务的其它耗时，因此不关注其推理时间。
+4个测试问题均输出一个token来测试prefill 的性能，对比long_question_1.txt与之后命中缓存的问题long_question_2.txt，long_question_3.txt，long_question_4.txt的首token耗时，可以计算Prefix-Caching的收益。
+
+
 ## 开发者指南
 
 本章节介绍在TGI框架进行调试相关的特性和工具。
@@ -432,7 +462,7 @@ Chat模式 VS Generation模式：
 | `OMPI_COMM_WORLD_SIZE`| OpenMPI 提供的总进程数（优先级高于 `WORLD_SIZE`）。        | -                 |
 | `RANK`               | 当前进程的 rank ID，用于分布式推理/训练。              | `0`               |
 | `CHIP_MAP`           | 芯片映射，用于指定使用的芯片 ID。                           | - |
-
+| `PREFIX_CACHING`     | 是否开启前缀缓存功能，`1` 启用，`0` 关闭。                 | `0`               |
 
 ### 导出中间结果并查看
 
