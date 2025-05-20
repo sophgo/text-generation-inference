@@ -215,6 +215,9 @@ if SYSTEM == 'sophtpu':
     from text_generation_server.models.custom_modeling.soph_qwen2moe_modeling import (
         Qwen2moeForCausalLM,
     )
+    from text_generation_server.models.custom_modeling.soph_qwen3moe_modeling import (
+        Qwen3moeForCausalLM,
+    )
     from text_generation_server.models.custom_modeling.soph_qwen2_5_vl import (
         Qwen2_5VLForConditionalGeneration,
         Qwen2_5_VLConfig,
@@ -382,6 +385,11 @@ class ModelType(enum.Enum):
         "type": "qwen2_moe",
         "name": "Qwen 2 moe",
         "url": "https://huggingface.co/Qwen/Qwen2-57B-A14B-Instruct",
+    }
+    QWEN3MOE = {
+        "type": "qwen3_moe",
+        "name": "Qwen 3 moe",
+        "url": "https://huggingface.co/Qwen/Qwen3-235B-A22B",
     }
     QWEN2_VL = {
         "type": "qwen2_vl",
@@ -1540,6 +1548,30 @@ def get_model(
             )
         elif sharded:
             raise NotImplementedError(FLASH_ATT_ERROR_MESSAGE.format("Sharded Qwen2moe"))
+        else:
+            return CausalLM.fallback(
+                model_id,
+                revision,
+                quantize=quantize,
+                speculator=speculator,
+                dtype=dtype,
+                trust_remote_code=trust_remote_code,
+            )
+
+    if model_type == QWEN3MOE:
+        if FLASH_ATTENTION or SYSTEM == 'sophtpu':
+            return FlashCausalLM(
+                model_id=model_id,
+                model_class=Qwen3moeForCausalLM,
+                revision=revision,
+                quantize=quantize,
+                speculator=speculator,
+                dtype=dtype,
+                trust_remote_code=trust_remote_code,
+                lora_adapter_ids=lora_adapter_ids,
+            )
+        elif sharded:
+            raise NotImplementedError(FLASH_ATT_ERROR_MESSAGE.format("Sharded Qwen3moe"))
         else:
             return CausalLM.fallback(
                 model_id,
