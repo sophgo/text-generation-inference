@@ -16,40 +16,31 @@ device = "tpu:0"
 def add_cxx_kernel(output, input, c):
     # load ppl code
     # ppl.pl_extension.load
-    # input : 
-    #         1. file path(str) - xxx.pl
-    #         2. function name(str)
-    #         3. chip[ppl.Chip, str, None] - Optional, you can fill in 
-    #            ppl.Chip.bm1690 or "bm1690" or None and export CHIP=bm1690 
-    #            througn the environment variable
-    # output:
-    #         Tuple[fn, str]- first: is local memory allocate function, 
-    #                         second: is kernel so path        
-    # module = ppl.pl_extension.load("add.pl", "add_const_f32", ppl.Chip.bm1690)
-    module = ppl.pl_extension.load("add.pl", "add_const_f32")
-    mem_check_func = module[0]  # mem alloc function
-    so_path = module[1]         # kernel so path
+    # Load and compile an extension module.
 
-    # tiling
-    tiling_w = input.numel()
-    ret = -1
-    while tiling_w > 1:
-        ret = mem_check_func(output, input, c, 1, 1, 1, input.numel(), tiling_w, False)
-        if ret == 0:
-            break
-        else:
-            if ret == ppl.ErrorCode.PplLocalAddrAssignErr:
-              tiling_w = tiling_w // 2
-              print("local mem not enough, reduce block size")
-            elif ret == ppl.ErrorCode.PplL2AddrAssignErr:
-              raise RuntimeError("[!Error]:add_const L2 memory not enough\n")
-            else:
-              raise RuntimeError("[!Error]:ppl compilation failed\n")
-    if ret != 0:
-        raise RuntimeError("[!Error]:add_const tiling failed\n")
+    # Args:
+    #     name (str, required): Module name. (Choose wich kernel_func in .pl should be load)
+    #     sources (List[str], required): Source files (eg. ["a.pl", "a_tilling.cpp"])
+    #     chip (str, optional): chip_type (eg. ppl.Chip.bm1690)
+    #     extra_cflags (List[str], optional): Additional C/C++ flags. (eg. ['-g', '-DDEBUG'])
+    #     extra_plflags (List[str], optional): Additional ppl-specific C/C++ flags.
+    #     extra_ldflags (List[str], optional): Additional linker flags. (eg. ["-L{lib_path}", "-l{lib_name}"])
+    #     extra_include_paths (List[str], optional): Additional include paths. (eg. ["a.h", "b.h"])
 
-    # call kernel so 
-    torch_tpu.CallCppDynLib(so_path, "add_const_f32", output, input, c, 1,1,1,input.numel(), tiling_w, False)
+    # Returns:
+    #     module: The compiled Torch extension module.
+
+    # Example:
+    #     ppl.pl_extension.load(
+    #         name="add",
+    #         sources=["add_dyn_block.pl","add_dyn_block_tiling.cpp"],
+    #         chip=ppl.Chip.bm1690,
+    #         extra_plflags=['-g', '-DDEBUG'])
+    #     )
+    module = ppl.pl_extension.load("add_const_mc_f32", ["add.pl", "add_tiling.cpp"], 
+                                   ppl.Chip.bm1690, extra_plflags=['-g', '-DDEBUG'])
+    module.add_const_f32_torch(output, input, c, 1,1,1,input.numel(), False, 
+                               torch_tpu.tpu.current_stream().tpudnn_handle)
 
 def align_up(v, align):
     return (v + align - 1) & ~align
@@ -109,7 +100,7 @@ def add_python_kernel(ptr_output, ptr_input, rhs, N, C, H, W,
 
 def case():
     W = 1024
-    block_w = 1024 
+    block_w = 1024
     c = 1.0
     input = torch.rand((W), dtype = torch.float, device = device)
     output_ppl_cxx = torch.empty((W), dtype = torch.float, device = device)
@@ -117,7 +108,7 @@ def case():
     # export Chip=bm1690, in order to make ppl compile the kernel with the bm1690 chip
     # os.environ["CHIP"] = "bm1690"
 
-    # call ppl cxx kernel
+    # call ppl + cpp cxx kernel
     add_cxx_kernel(output_ppl_cxx, input, c)
     # call ppl python kernel
     add_python_kernel[(1,)](output_ppl_python, input, c, 1, 1, 1, W, block_w, False)

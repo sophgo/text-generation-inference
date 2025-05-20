@@ -508,7 +508,7 @@ class SophTensorEmbedding(nn.Module):
         self.weight = weights.get_tensor(f"{prefix}.weight")
     
     # def embedding_kernel(self, input, weight):
-    #     module = ppl.pl_extension.load("embedding.pl", "embedding_kernel")
+    #     module = ppl.pl_extension.load("embedding_kernel", ["embedding.pl", "embedding_tiling.cpp"] )
     #     in_shape = input.shape
     #     weight_shape = weight.shape
     #     out_shape = (in_shape[0], weight_shape[1])
@@ -519,7 +519,9 @@ class SophTensorEmbedding(nn.Module):
     #     index_num = in_shape[0]
 
     #     out = torch.empty(out_shape, dtype = weight.dtype, device = input.device)
-    #     torch_tpu.CallCppDynLib(module[1], "embedding_kernel", out, weight, input ,out_num, inner_num, select_num, index_num, 0)
+    #     module.embedding_kernel_torch(torch_tpu.tpu.current_stream().tpudnn_handle,
+    #                                   out, weight, input ,out_num, inner_num, select_num, index_num, 0)
+    #     # torch_tpu.CallCppDynLib(module[1], "embedding_kernel", out, weight, input ,out_num, inner_num, select_num, index_num, 0)
     #     print("ppl c++ interface")
     #     return out
 
