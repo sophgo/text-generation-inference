@@ -236,6 +236,7 @@ def test_whole_model(batches=1, model_id="llama", model_path='/data', quantize=N
     logger.info(f"Model id: {model_id}, Quantize: {quantize}, Batch: {batches}")
     model = default_llama_model(model_id, quantize, model_path)
     chat_token_num = CHAT_WRAPPER_TOKEN_NUM[model_id] if (mode == "chat") else 0
+    os.environ['chat_token_num'] = str(chat_token_num)
     num_blocks = max(1024,(math.ceil((CONTEXT_LEN + DECODE_TOKEN_LEN + chat_token_num) / BLOCK_SIZE) * batches))
     if 'deepseek_v3' == model_id or 'deepseek_r1' == model_id:
         # TODO: setup num_blocks while turn on paged-attention

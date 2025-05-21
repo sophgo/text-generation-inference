@@ -308,7 +308,8 @@ class DeepseekV3Attention(torch.nn.Module):
         self.quantized = config.quantize
 
         # register kv-cache buffer and pe-cache buffer, {batch, seqlen, kv_lora_rank}
-        self.max_cache_size = 4096
+        self.max_cache_size = soph_config.CONTEXT_LEN + soph_config.DECODE_TOKEN_LEN + int(os.getenv("chat_token_num", "0"))
+
         self.kv_cache = None
         self.pe_cache = None
 
