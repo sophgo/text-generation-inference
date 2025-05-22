@@ -1,3 +1,4 @@
+*.bz
 aml
 target
 server/transformers
