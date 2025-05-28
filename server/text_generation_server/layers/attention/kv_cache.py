@@ -114,14 +114,21 @@ class KVCache:
                 ),
             )
         elif device.type == 'tpu':
+            # key_size and value_size may be different, such as deepseek
+            value_size = head_size >> 16
+            if value_size == 0:
+                key_size = head_size
+                value_size = key_size
+            else:
+                key_size = head_size & 0xffff
             self.kv_cache = (
                 torch.empty(
-                    (num_blocks, BLOCK_SIZE, num_heads, head_size),
+                    (num_blocks, BLOCK_SIZE, num_heads, key_size),
                     dtype=dtype,
                     device=device,
                 ),
                 torch.empty(
-                    (num_blocks, BLOCK_SIZE, num_heads, head_size),
+                    (num_blocks, BLOCK_SIZE, num_heads, value_size),
                     dtype=dtype,
                     device=device,
                 ),

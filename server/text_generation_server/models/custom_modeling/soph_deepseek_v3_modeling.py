@@ -272,7 +272,9 @@ class DeepseekV3Attention(torch.nn.Module):
                 config.num_key_value_heads // weights.process_group.size()
             )
 
-        self.weight_block_size = 128
+        self.weight_block_size = config.quantization_config["weight_block_size"]
+        assert self.weight_block_size[0] == self.weight_block_size[1]
+        self.weight_block_size = self.weight_block_size[0]
 
         if self.q_lora_rank is None:
             self.q_proj = TensorParallelColumnLinear.load(
@@ -315,6 +317,7 @@ class DeepseekV3Attention(torch.nn.Module):
 
         self.kv_cache = None
         self.pe_cache = None
+        self.use_paged_kv_cache = False
 
     def forward(
         self,
@@ -330,9 +333,8 @@ class DeepseekV3Attention(torch.nn.Module):
         mask,
         attention_output,
     ):
-        # register kv-cache buffer and pe-cache buffer, {batch, seqlen, kv_lora_rank}
         batch = input_lengths.shape[0]
-        if self.kv_cache is None:
+        if self.kv_cache is None and self.use_paged_kv_cache == False:
             self.kv_cache = torch.empty(batch, self.max_cache_size, self.kv_lora_rank,
                                         device=hidden_states.device, dtype=hidden_states.dtype)
             self.pe_cache = torch.empty(batch, self.max_cache_size, self.qk_rope_head_dim,
@@ -375,32 +377,63 @@ class DeepseekV3Attention(torch.nn.Module):
 
         self.kv_a_layernorm(normed_lkv_nope, lkv_nope)
 
-        torch.ops.my_ops.latent_attention_fp8(
-            attention_output["attn_out"],
-            query,
-            normed_lkv_nope,
-            key_pe,
-            self.q_b_weight.weight,
-            self.kv_b_weight.weight,
-            self.kv_cache,
-            self.pe_cache,
-            cos,
-            sin,
-            self.q_b_weight.weight_scale,
-            self.kv_b_weight.weight_scale,
-            mask,
-            input_lengths if cu_seqlen_prefill is not None else input_lengths - 1,
-            self.num_heads,
-            self.q_lora_rank,
-            self.kv_lora_rank,
-            self.qk_nope_head_dim,
-            self.qk_rope_head_dim,
-            self.value_head_size,
-            max_s,
-            self.weight_block_size,
-            self.kv_cache.shape[1],
-            self.softmax_scale,
-            0 if cu_seqlen_prefill is not None else 1)
+        if self.use_paged_kv_cache == False:
+            torch.ops.my_ops.latent_attention_fp8(
+                attention_output["attn_out"],
+                query,
+                normed_lkv_nope,
+                key_pe,
+                self.q_b_weight.weight,
+                self.kv_b_weight.weight,
+                self.kv_cache,
+                self.pe_cache,
+                cos,
+                sin,
+                self.q_b_weight.weight_scale,
+                self.kv_b_weight.weight_scale,
+                mask,
+                input_lengths,
+                self.num_heads,
+                self.q_lora_rank,
+                self.kv_lora_rank,
+                self.qk_nope_head_dim,
+                self.qk_rope_head_dim,
+                self.value_head_size,
+                max_s,
+                self.weight_block_size,
+                self.kv_cache.shape[1],
+                self.softmax_scale,
+                0 if cu_seqlen_prefill is not None else 1)
+        else:
+            torch.ops.my_ops.paged_latent_attention_fp8(
+                attention_output["attn_out"],
+                query,
+                normed_lkv_nope,
+                key_pe,
+                self.q_b_weight.weight,
+                self.kv_b_weight.weight,
+                kv_cache.key,
+                kv_cache.value,
+                cos,
+                sin,
+                self.q_b_weight.weight_scale,
+                self.kv_b_weight.weight_scale,
+                block_tables,
+                slots if cu_seqlen_prefill is None else block_tables,
+                mask,
+                input_lengths,
+                self.num_heads,
+                self.q_lora_rank,
+                self.kv_lora_rank,
+                self.qk_nope_head_dim,
+                self.qk_rope_head_dim,
+                self.value_head_size,
+                max_s,
+                self.weight_block_size,
+                block_tables.shape[1],
+                kv_cache.key.shape[1],
+                self.softmax_scale,
+                2 if cu_seqlen_prefill is not None else 3)
 
         # output proj
         torch.ops.my_ops.mm_w8a16_dq_forward(

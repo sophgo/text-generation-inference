@@ -2090,7 +2090,7 @@ class FlashCausalLM(Model):
             self.layer_to_adapter_weights,
             prefill,
             batch.prefill_head_indices,
-        ) 
+        )
 
         out, speculative_logits = self.forward(batch, adapter_data)
         if prefill:
@@ -2161,7 +2161,7 @@ class FlashCausalLM(Model):
 
             batch.prefilling = not finished_prefilling
             batch.prefilling_mask = next_prefilling_mask
-      
+
         speculate = get_speculate()
         (
             next_input_ids,

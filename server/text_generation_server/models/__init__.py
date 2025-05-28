@@ -700,7 +700,7 @@ def get_model(
         raise ValueError(
             f"The backend {SYSTEM} does not support sliding window attention that is used by the model type {model_type}. To use this model nonetheless with the {SYSTEM} backend, please launch TGI with the argument `--max-input-tokens` smaller than sliding_window={sliding_window} (got here max_input_tokens={max_input_tokens})."
         )
-    
+
     if SYSTEM == 'sophtpu' and quantize and model_type != DEEPSEEK_V3:
         reorder_id = weight_reorder(model_id, quantize, dtype)
         if reorder_id:
@@ -747,6 +747,13 @@ def get_model(
                 + config_dict.get("qk_rope_dim", 64),
                 config_dict.get("v_head_dim", 128),
             )
+            num_kv_heads = getattr(config_dict, "num_key_value_heads", None)
+            if SYSTEM =='sophtpu':
+                kv_size = config_dict.get("kv_lora_rank", 512)
+                pe_size = config_dict.get("qk_rope_head_dim", 64)
+                assert kv_size < (1 << 16) and pe_size < (1 << 16)
+                head_size = kv_size | (pe_size << 16)
+                num_kv_heads = 1
             return FlashCausalLM(
                 model_id=model_id,
                 model_class=FlashDeepseekV3ForCausalLM,
@@ -759,6 +766,7 @@ def get_model(
                 trust_remote_code=trust_remote_code,
                 lora_adapter_ids=lora_adapter_ids,
                 config_class=DeepseekV3Config,
+                num_kv_heads=num_kv_heads,
                 head_size=head_size,
             )
         elif sharded:
