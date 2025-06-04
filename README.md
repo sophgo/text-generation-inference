@@ -35,11 +35,9 @@ TGI项目代码、docker镜像、主要模型权重/数据集等资源在 FTP �
 
 ### 准备模型权重
 
-从 FTP 服务器`/LLMs/text-generation-inference/datasets/llama-2-7b-chat-hf.tar.bz2`目录下载数据集后解压：
+从[Hugging Face](https://huggingface.co/models)、[ModelScope](https://modelscope.cn/models)、[gitee AI](https://ai.gitee.com/models) 等社区下载模型权重到本地。
 
-```shell
-tar -xjvf llama-2-7b-chat-hf.tar.bz2 llama-2-7b-chat-hf
-```
+> *注意*：对于量化模型，我们会在初次运行该模型时对模型权重进行重排处理，处理后的模型保存在模型权重同级目录`<MODEL_NAME>-reorder`中。由于版本的升级，权重处理逻辑可能会发生改变，因此在更新TGI版本时应该删除重排的权重文件目录以便于重新生成。
 
 ### Docker环境
 
