@@ -6,7 +6,7 @@ FROM ubuntu:22.04 AS base
 ARG PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
 
 # Install development tools and dependencies
-RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends curl pandoc ca-certificates \
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends curl pandoc ca-certificates vim \
     && apt-get auto-remove \
     && rm -rf /var/lib/apt/lists/*
 
