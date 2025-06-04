@@ -177,6 +177,8 @@ class SophCLIPAttention(nn.Module):
                                           query_states,
                                           key_states,
                                           value_states,
+                                          None,
+                                          None,
                                           attention_mask,
                                           self.scale)
         if causal_attention_mask is not None:
