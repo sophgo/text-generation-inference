@@ -100,6 +100,10 @@ def default_llama_model(model, quantize, path):
             "gptq": {"model_id": "Qwen2-7B-Instruct-GPTQ-Int4", "dtype": "float16"},
             "default": {"model_id": "Qwen2-7B", "dtype": "bfloat16"}
         },
+        "qwen2.5-14b": {
+            "gptq": {"model_id": "Qwen2.5-14B-Instruct-GPTQ-Int4", "dtype": "float16"},
+            "default": {"model_id": "Qwen2.5-14B-Instruct", "dtype": "bfloat16"}
+        },
         "qwen2-57b-a14b": {
             "gptq": {"model_id": "Qwen2-57B-A14B-Instruct-GPTQ-Int4","dtype": "float16"},
             "default": {"model_id": "Qwen2-57B-A14B-Instruct", "dtype": "bfloat16"}
