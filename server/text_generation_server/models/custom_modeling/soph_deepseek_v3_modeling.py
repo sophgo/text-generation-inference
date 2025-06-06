@@ -317,7 +317,7 @@ class DeepseekV3Attention(torch.nn.Module):
 
         self.kv_cache = None
         self.pe_cache = None
-        self.use_paged_kv_cache = False
+        self.use_paged_kv_cache = True
 
     def forward(
         self,

@@ -250,9 +250,6 @@ def test_whole_model(batches=1, model_id="llama", model_path='/data', quantize=N
     os.environ['chat_token_num'] = str(chat_token_num)
     model = default_llama_model(model_id, quantize, model_path)
     num_blocks = max(1024,(math.ceil((CONTEXT_LEN + DECODE_TOKEN_LEN + chat_token_num) / BLOCK_SIZE) * batches))
-    if 'deepseek_v3' == model_id or 'deepseek_r1' == model_id:
-        # TODO: setup num_blocks while turn on paged-attention
-        num_blocks = 0
     enable_profile = soph_config.ENABLE_PROFILE
     book_keeping = soph_config.PROFILE_BOOK_KEEPING
     profile_starting_token = soph_config.PROFILE_STARTING_TOKEN

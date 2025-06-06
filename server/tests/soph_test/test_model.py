@@ -318,7 +318,7 @@ def init_cache_and_batch(model, model_type, batch, input_length, max_new_tokens,
             model, batch, input_length, max_new_tokens, chat_mode
         )
     elif model_type in ["deepseek_v3"]:
-        num_blocks = 0
+        num_blocks = math.ceil(math.ceil((input_length + max_new_tokens) / BLOCK_SIZE) * batch / 1024) * 1024
         cache_manager = init_kvcache(model, num_blocks)
         next_batch = gen_test_batch(
             model, batch, input_length, max_new_tokens, chat_mode
