@@ -1342,6 +1342,10 @@ class FlashCausalLM(Model):
             config.num_hidden_layers = soph_config.DEBUG_HIDDEN_LAYERS
         config.quantize = quantize
         config.speculator = speculator
+        # HACK:
+        # sliding_window not support yet.
+        # old-version 'transformers' ignores this param
+        config.sliding_window = None
 
         torch.distributed.barrier(group=self.process_group)
 
