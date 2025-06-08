@@ -449,8 +449,6 @@ class FlashCausalLMBatch(Batch):
                 block_tables_tensor[i, : len(request_blocks)] = torch.tensor(
                     request_blocks
                 )
-            if device.type == 'tpu':
-                block_tables_tensor *= BLOCK_SIZE
             block_tables_tensor = block_tables_tensor.to(device)
 
         prompt_lengths_tensor = torch.tensor(
