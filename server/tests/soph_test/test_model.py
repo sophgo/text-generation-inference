@@ -20,7 +20,6 @@ from text_generation_server.utils.adapter import AdapterParameters
 from text_generation_server.models.globals import set_adapter_to_index, BLOCK_SIZE
 import soph_config
 from loguru import logger
-import pandas as pd
 from datetime import datetime
 RANK = int(os.environ.get("LOCAL_RANK", "0"))
 MAX_IMG_TOKEN = soph_config.MAX_IMG_TOKEN
@@ -46,7 +45,7 @@ def parse_args():
     parser.add_argument(
         "--input-length",
         type=int,
-        default=0,
+        default=13,
         help="If specified, input tokens will be padded to this length",
     )
     parser.add_argument(
@@ -60,8 +59,8 @@ def parse_args():
         "--mode",
         type=str,
         choices=["chat", "generate"],
-        default="generate",
-        help="Inference mode, chat or generate",
+        default="chat",
+        help="Inference mode, chat or generate, defaults to chat.",
     )
 
     parser.add_argument(
@@ -70,17 +69,13 @@ def parse_args():
         help="save performance results in csv file."
     )
 
+    parser.add_argument(
+        "--quality-check",
+        action='store_true',
+        help="Quality check of Generated text. API_KEY is required for this mode.",
+    )
+
     return parser.parse_args()
-
-
-def load_test_data(file_path):
-    try:
-        data_pth = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'dataset', file_path)
-        with open(data_pth, 'r') as f:
-            return f.read()
-    except FileNotFoundError:
-        logger.error(f"Test data file {file_path} not found.")
-        return ""
 
 
 def apply_chat_template(question):
@@ -124,6 +119,8 @@ def gen_test_batch(
 ):
     def gen_batch_pb(batch_size):
         test_text = gen_test_case(batch_size, input_length, chat_mode)
+        if chat_mode:
+            test_text = [model.tokenizer.apply_chat_template(apply_chat_template(text), tokenize=False) for text in test_text]
         return generate_pb2.Batch(
             id=1,
             requests=[
@@ -131,10 +128,10 @@ def gen_test_batch(
                     id=i,
                     inputs=test_text[i],
                     input_chunks=generate_pb2.Input(
-                        chunks=[generate_pb2.InputChunk(text=test_text[i])]
+                        chunks=[generate_pb2.InputChunk(text=test_text[i])],
                     ),
                     prefill_logprobs=False,
-                    truncate=65536,
+                    truncate=input_length,
                     parameters=generate_pb2.NextTokenChooserParameters(
                         temperature=1.0,
                         repetition_penalty=1.0,
@@ -152,78 +149,27 @@ def gen_test_batch(
             size=batch_size,
         )
 
-    def batch_tokenize(texts, input_length, chat: False):
-        if chat:
-            template_length = len(
-                model.tokenizer.apply_chat_template(
-                    chat_message_template(""),
-                    padding=True,
-                    return_token_type_ids=False,
-                    truncation=False,
-                )
-            )
-            # Truncate question text to fit within input_length after accounting for template. there may be a slight error.
-            return [
-                model.tokenizer.apply_chat_template(
-                    chat_message_template(
-                        model.tokenizer.decode(
-                            model.tokenizer(
-                                req,
-                                padding=True,
-                                return_token_type_ids=False,
-                                truncation=True,
-                                max_length=input_length-template_length,
-                            )["input_ids"]
-                        )
-                    ),
-                    tokenize=True,
-                    add_generation_prompt=True,
-                    truncation=False,
-                )
-                for req in texts
-            ]
-        else:
-            return [
-                model.tokenizer(
-                    req,
-                    padding=True,
-                    return_token_type_ids=False,
-                    truncation=True,
-                    max_length=input_length,
-                )["input_ids"]
-                for req in texts
-            ]
-
-    def chat_message_template(question):
-        return [
-            {
-                "role": "system",
-                "content": "You are a helpful assistant.",
-            },
-            {"role": "user", "content": f"{question}"},
-        ]
-
     def gen_test_case(batch_size, input_length, chat: False):
-        question, prefix = "", ""
+        questions = []
         if chat:
-            if input_length < 32:
-                question = load_test_data("default/deep_learning.txt")
+            if os.path.exists('questions.txt'):
+                with open('questions.txt', 'r', encoding='utf-8') as f:
+                    questions = [line.strip() for line in f.readlines() if line.strip() and not line.startswith('#')]
+                if len(questions) < batch_size:
+                    logging.error(f'Size mismatch: The number of questions is {len(questions)}, which is smaller than {batch_size}.')
             else:
-                question = load_test_data("wikipedia/llm_introduction.txt")
-                prefix = "The following is a page from Wikipedia. Please summarize it. "
-            return [
-                f"{prefix}{question}" for _ in range(batch_size)
-            ]
+                questions = [
+                    "What is Deep Learning?",
+                ] * batch_size
         else:
-            if input_length < 32:
-                question = load_test_data("default/deep_learning.txt")
-            else:
-                question = load_test_data("wikipedia/llm_introduction.txt")
-            return [question for _ in range(batch_size)]
+            prompt_pth = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'dataset', "wikipedia/llm_introduction.txt")
+            with open(prompt_pth, 'r', encoding='utf-8') as f:
+                questions = [f.read()] * batch_size
 
+        return questions
+
+    model.tokenizer.truncation_side = "left" if chat_mode else "right"
     batch_pb = gen_batch_pb(batch_size)
-    # tokenizer.truncation_side = "right"
-    # batch_tokenized_inputs = batch_tokenize(test_text, input_length, chat)
     return FlashCausalLMBatch.from_pb(
         batch_pb, model.tokenizer, model.dtype, model.device
     )
@@ -332,8 +278,10 @@ def init_cache_and_batch(model, model_type, batch, input_length, max_new_tokens,
             model, batch, input_length, max_new_tokens, chat_mode
         )
     return cache_manager, next_batch
+
+
 def test_whole_model(
-    model_id, dtype, batch, input_length, max_new_tokens, chat_mode:bool = False,
+    model_id, dtype, batch, input_length, max_new_tokens, chat_mode:bool = False, quality_check:bool = False
 ):
     model = setup_model(
         model_id=model_id,
@@ -376,6 +324,7 @@ def test_whole_model(
             if any_finished:
                 break
 
+        logger.info(f'Real input text: {input_text}')
         for key in generated_text.keys():
             logger.info(f"rank: {RANK}, Batch {key}: {generated_text[key]}")
 
@@ -393,6 +342,20 @@ def test_whole_model(
     del cache_manager
     logger.info(f"-----------------------------")
 
+    if RANK == 0:
+        print(f'========================== Test Summary ==========================')
+        print(f'FTL: {FTL_ms:.1f} ms')
+        print(f'TPS: {TPS:.1f}')
+        if quality_check:
+            from soph_utils import LLMQualityChecker
+            quality_checker = LLMQualityChecker()
+            print(f'------------ Quality Check -------------')
+            for i, (prompt, generated) in enumerate(zip(input_text.values(), generated_text.values())):
+                if prompt not in list(input_text.values())[:i] or 1:
+                    res = quality_checker.check_quality(prompt=prompt, generated=generated)
+                    print(f'### Quality Check for Batch {i}: \n{res}')
+        print(f'==================================================================')
+
     return input_text, generated_text, FTL_ms, TPS
 
 
@@ -405,9 +368,11 @@ if __name__ == '__main__':
         batch=args.batch,
         input_length=args.input_length,
         max_new_tokens=args.max_new_tokens,
-        chat_mode=args.mode=='chat'
+        chat_mode=args.mode=='chat',
+        quality_check=args.quality_check,
     )
-    if args.save_results:
+    if args.save_results and RANK == 0:
+        import pandas as pd
         df = pd.DataFrame(
             [
                 {
