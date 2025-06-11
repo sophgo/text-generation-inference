@@ -13,8 +13,8 @@ parser.add_argument(
     "--model",
     type=str,
     required=True,
-    choices=["llama2-70b", "llama2-7b", "llama3-70b", "llama3.1-8b",
-             "qwen2-72b", "qwen2.5-32b", "qwen2.5-14b", "qwen2-7b",  "qwen2-57b-a14b", "qwen3-32b",  "qwen3-30b-a3b", "qwen3-235b-a22b", "qwq",
+    choices=["llama2-70b", "llama2-7b", "llama3-70b", "llama3.1-8b", "llama3.1-70b",
+             "qwen2-72b", "qwen2.5-32b", "qwen2.5-14b", "qwen2-7b",  "qwen2-57b-a14b", "qwen3-32b", "qwen3-4b",  "qwen3-30b-a3b", "qwen3-235b-a22b", "qwq",
              "deepseek_v2", "deepseek_v3", "deepseek_r1"],
     help="Model name to test (e.g., llama2-70b, llama2-7b, llama3-70b, llama3.1-8b, qwen2-72b, qwen2.5-32b, qwen2.5-14b, qwen2-7b, qwen2-57b-a14b, qwen3-32b, qwen3-30b-a3b, qwen3-235b-a22b, deepseek_v2, deepseek_v3, deepseek_r1, qwq",
 )
@@ -131,6 +131,18 @@ def default_llama_model(model, quantize, path):
         "deepseek_r1": {
             "default": {"model_id": "DeepSeek-R1", "dtype": "bfloat16"},
         },
+        "qwen2.5-32b": {
+            "gptq": {"model_id": "Qwen2.5-32B-Instruct-GPTQ-Int4","dtype": "float16"},
+            "default": {"model_id": "Qwen2.5-32B-Instruct", "dtype": "bfloat16"}
+        },
+        "qwen3-4b": {
+            "gptq": {"model_id": "Qwen3-4B-GPTQ-Int4","dtype": "float16"},
+            "default": {"model_id": "Qwen3-4B", "dtype": "bfloat16"}
+        },
+        "llama3.1-70b": {
+            "gptq": {"model_id": "Llama-3.1-70B-Instruct-GPTQ-Int4", "dtype": "float16"},
+            "default": {"model_id": "Llama-3.1-70B-Instruct", "dtype": "float16"}
+        },
     }
     model_info = model_configs.get(model, {}).get(quantize, model_configs.get(model, {}).get("default"))
 
@@ -183,8 +195,8 @@ def deepseek_chat_wrapper(question):
     return res
 
 # group model by model structure
-llama_models = ["llama2-7b", "llama3-70b", "llama3.1-8b"]
-qwen_models = ["qwen2.5-32b", "qwen2.5-14b", "qwen2-7b", "qwen2-72b", "qwen2-57b-a14b", "qwen3-32b", "qwen3-30b-a3b", "qwen3-235b-a22b", "qwq"]
+llama_models = ["llama2-7b", "llama3-70b", "llama3.1-8b", "llama3.1-70b"]
+qwen_models = ["qwen2.5-32b", "qwen2.5-14b", "qwen2-7b", "qwen2-72b", "qwen2-57b-a14b", "qwen3-32b", "qwen3-4b", "qwen3-30b-a3b", "qwen3-235b-a22b", "qwq"]
 deepseek_models = ["deepseek_v2", "deepseek_v3", "deepseek_r1"]
 # decide the chat wrapper by model type
 CHAT_WRAPPER = {model: llama_chat_wrapper for model in llama_models}
