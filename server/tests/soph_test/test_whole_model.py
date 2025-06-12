@@ -233,6 +233,8 @@ def test_whole_model(
 
     import torch_tpu
 
+    prof = None
+
     for it in range(2):
         if it > 0:
             time.sleep(2)
@@ -255,6 +257,12 @@ def test_whole_model(
             if it > 0 and enable_profile and i >= profile_starting_token:
                 torch.ops.my_ops.enable_profile(max_record_num, book_keeping)
 
+            if soph_config.ENABLE_TORCH_PROFILE and it > 0 and i == 1:
+                from torch.profiler import profile, ProfilerActivity
+                activities = [ProfilerActivity.CPU]
+                prof = profile(activities=activities)
+                prof.start()
+
             os.environ["TOKEN_IDX"] = str(i)
             generate_start = time.time_ns()
             generations, next_batch, (forward_ns, decode_ns) = model.generate_token(
@@ -270,6 +278,10 @@ def test_whole_model(
             logger.info(f"Token {i} {[g.tokens.texts[0] for g in generations]}")
             if next_batch is None:
                 break
+
+        if prof is not None:
+            prof.stop()
+            prof.export_chrome_trace("profile.trace.json")
 
         if enable_profile and it > 0:
             torch_tpu.tpu.optimer_utils.OpTimer_dump()

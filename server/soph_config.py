@@ -17,6 +17,7 @@ TENSOR_DUMP_PATH = os.getenv("TENSOR_DUMP_PATH", "/workspace/dumped_tensors/")
 CONTEXT_LEN = int(os.getenv("CONTEXT_LEN", "6"))
 MAX_IMG_TOKEN = int(os.getenv("MAX_IMG_TOKEN", "3000")) # max token num of image part for vlms, used for calulating kv cache blocks
 ENABLE_PROFILE = int(os.getenv("ENABLE_PROFILE", "0"))
+ENABLE_TORCH_PROFILE = int(os.getenv("ENABLE_TORCH_PROFILE", "0"))
 PROFILE_BOOK_KEEPING = int(os.getenv("PROFILE_BOOK_KEEPING", "1"))
 PROFILE_STARTING_TOKEN = int(os.getenv("PROFILE_STARTING_TOKEN", "1"))
 
