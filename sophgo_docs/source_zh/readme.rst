@@ -2,7 +2,7 @@
 --------
 
 本项目基于 `TGI
-v3.1.0 <https://github.com/huggingface/text-generation-inference/releases/tag/v3.1.0>`__\ ，支持在
+v3.2.0 <https://github.com/huggingface/text-generation-inference/releases/tag/v3.2.0>`__\ ，支持在
 Sophon TPU SG2260 上运行 Llama, Qwen 等主流大语言模型。
 
 Release 地址
@@ -66,6 +66,10 @@ TGI模型支持列表
 |                |          | -vicuna-13b-hf <https://huggingface.co |
 |                |          | /llava-hf/llava-v1.6-vicuna-13b-hf>`__ |
 +----------------+----------+----------------------------------------+
+| Qwen2.5-VL 7B  | BF16     | `Qw                                    |
+|                |          | en2.5-VL-7B-Instruct <https://huggingf |
+|                |          | ace.co/Qwen/Qwen2.5-VL-7B-Instruct>`__ |
++----------------+----------+----------------------------------------+
 
 **注释**\ ： - ``FP16`` 和 ``BF16``
 均为16位浮点数格式，但具体编码方式不同。 - ``w4a16``:
@@ -77,15 +81,17 @@ TGI模型支持列表
 准备模型权重
 ~~~~~~~~~~~~
 
-从 FTP
-服务器\ ``/LLMs/text-generation-inference/datasets/llama-2-7b-chat-hf.tar.bz2``\ 目录下载数据集后解压：
+从\ `Hugging
+Face <https://huggingface.co/models>`__\ 、\ `ModelScope <https://modelscope.cn/models>`__\ 、\ `gitee
+AI <https://ai.gitee.com/models>`__ 等社区下载模型权重到本地。
 
-.. code:: shell
-
-   tar -xjvf llama-2-7b-chat-hf.tar.bz2 llama-2-7b-chat-hf
+   *注意*\ ：对于量化模型，我们会在初次运行该模型时对模型权重进行重排处理，处理后的模型保存在模型权重同级目录\ ``<MODEL_NAME>-reorder``\ 中。由于版本的升级，权重处理逻辑可能会发生改变，因此在更新TGI版本时应该删除重排的权重文件目录以便于重新生成。
 
 Docker环境
 ~~~~~~~~~~
+
+X86 平台
+^^^^^^^^
 
 从 FTP
 服务器上\ ``LLMs/text-generation-inference/daily_build/latest_release``
@@ -101,8 +107,30 @@ Docker环境
 
    docker build -t soph_tgi:3.1.0-slim -f Dockerfile_sophon_slim .
 
+RISC-V 平台
+^^^^^^^^^^^
+
+从 FTP
+服务器上\ ``LLMs/text-generation-inference/daily_build/latest_release``
+目录下拉取docker镜像并加载：
+
+.. code:: shell
+
+   bunzip2 -c docker-soph_tgi_riscv-<TAG>.tar.bz2 | docker load
+
+（可选）如有需要可以手动编译docker镜像
+
+.. code:: shell
+
+   docker build -t soph_tgi_riscv:3.1.0 -f Dockerfile_riscv .
+
 驱动及Runtime环境
 ~~~~~~~~~~~~~~~~~
+
+.. _x86-平台-1:
+
+X86 平台
+^^^^^^^^
 
 驱动和运行时软件包在 FTP
 服务器\ ``ftp://172.28.141.89/sg2260/tpuv7-runtime/``\ 对应目录的\ ``PCIe/x86_6/``\ 下，下载和安装即可。
@@ -122,6 +150,36 @@ Docker环境
    dpkg -i tpuv7-driver_1.1.3_amd64.deb
    dpkg -i tpuv7-runtime_1.1.3_amd64.deb
    dpkg -i tpuv7-runtime-dev_1.1.3_amd64.deb
+
+安装完成后，可执行\ ``tpu-smi`` 命令查看芯片状态。
+
+关于 TPUV7-RUNTIME 详细说明参见 FTP
+服务器\ ``/sg2260/tpuv7-runtime/daily_build/latest_release/Doc/``
+目录下《TPUV7-RUNTIME快速入门指南.pdf》。
+
+.. _risc-v-平台-1:
+
+RISC-V 平台
+^^^^^^^^^^^
+
+驱动和运行时软件包在 FTP
+服务器\ ``ftp://172.28.141.89/sg2260/tpuv7-runtime/``\ 对应目录的\ ``PCIe/riscv64/``\ 下，下载和安装即可。
+
+以 ``1.1.3`` 版本为例，下载的文件如下：
+
+.. code:: shell
+
+   tpuv7-driver_1.1.3_riscv64.rpm
+   tpuv7-runtime_1.1.3_riscv64.rpm
+   tpuv7-runtime-dev_1.1.3_riscv64.rpm
+
+对应安装命令：
+
+.. code:: shell
+
+   rpm -i tpuv7-driver_1.1.3_riscv64.rpm
+   rpm -i tpuv7-runtime_1.1.3_riscv64.rpm
+   rpm -i tpuv7-runtime-dev_1.1.3_riscv64.rpm
 
 安装完成后，可执行\ ``tpu-smi`` 命令查看芯片状态。
 
@@ -150,7 +208,8 @@ Cmodel 推理
      --model-id /data/llama-2-7b-chat-hf
 
 说明： 1. Cmodel模式下无需映射device，但需要映射 Runtime 目录。 2.
-``CMODEL_FAST_EXEC=1`` 环境变量可以指定是否用oneDNN加速Cmodel推理。
+``CMODEL_FAST_EXEC=1`` 环境变量可以指定是否用oneDNN加速Cmodel推理。 3.
+RISC-V平台下，需要指定image为soph_tgi_riscv:3.1.0
 
 Device 推理
 ^^^^^^^^^^^
@@ -173,6 +232,8 @@ c2c
 topo默认顺序为\ ``0,1,2,3,4,5,6,7``\ ，若实际topo和默认topo不一致，需要在创建docker时添加CHIP_MAP环境变量，如\ ``-e CHIP_MAP=x,x,x,x``
 3. ``SHARD_NUM``
 表示使用并行推理的芯片数量，目前在llama2-7b上测试过单芯，在llama2-7b上测试过双芯
+4. SOC模式时，不要设置\ ``SHARD_NUM``\ 和\ ``CHIP_MAP`` 3.
+RISC-V平台下，需要指定image为soph_tgi_riscv:3.1.0
 
 docker容器创建后将自动启动TGI服务，在服务启动成功后可向服务器发送POST请求
 
@@ -250,7 +311,9 @@ Chat模式
                 -v <DATA_PATH>:/data \
                 -v /opt/tpuv7:/opt/tpuv7 \
                 --entrypoint /bin/bash \
-                soph_tgi:3.1.0-slim
+                soph_tgi:3.2.0-slim
+
+   说明：RISC-V平台下，需要指定image为soph_tgi_riscv:3.1.0
 
 2. 进入docker容器，进入\ ``/usr/src/server``\ 目录并初始化环境：
 
@@ -347,43 +410,46 @@ Qwen2-72b推理性能
 
    CONTEXT_LEN=512 DECODE_TOKEN_LEN=32 torchrun --nproc_per_node 2 --nnodes 1 tests/soph_test/test_whole_parallel.py --model qwen2-72b --quantize gptq --batch 16
 
-测试多模态模型（LLaVa-Next）推理性能
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+测试[LLaVa-Next (1.6)，Qwen2.5-VL] 模型推理性能
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-通过单测脚本测试LLaVa-Next推理性能
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+测试输入准备
+^^^^^^^^^^^^
+
+1. 准备模型权重 下载模型权重并放置于docker内目录\ ``/data/``\ 下:
+   `llava-v1.6-vicuna-7b <https://huggingface.co/liuhaotian/llava-v1.6-vicuna-7b>`__,
+   `Qwen2.5-VL-7B-Instruct <https://huggingface.co/Qwen/Qwen2.5-VL-7B-Instruct>`__
+2. 准备输入图片
+
+通过单测脚本测试LLaVa-Next/QWen2.5-VL推理性能
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 1. 测试单芯性能：
 
    快速测试：
-
-   .. code:: shell
-
-      python tests/soph_test/test_whole_llava.py
+   ``python  python tests/soph_test/test_whole_vlm.py /data/llava-v1.6-vicuna-7b  python tests/soph_test/test_whole_vlm.py /data/Qwen2.5-VL-7B-Instruct``
 
    如需指定运行芯片，
    模型/输入路径，生成文本长度，测试batch数目等参数，可参考以下样例：
 
-   .. code:: shell
+   .. code:: python
 
-      CHIP_MAP=1 python tests/soph_test/test_whole_llava.py --model /data/llava-v1.6-vicuna-7b/  --max_new_tokens 20 --batch 8
+      CHIP_MAP=1 DECODE_TOKEN_LEN=20 python tests/soph_test/test_whole_vlm.py --model-id /data/llava-v1.6-vicuna-7b  --image /data/images/chicken_on_money.png --batch 8
 
    如未通过\ ``--image``\ 指定本地输入图片，将使用默认测试图片。
 
 2. 测试单卡双芯上推理性能
+   ``python     CHIP_MAP=0,1 torchrun --nproc_per_node 2 --nnodes 1 tests/soph_test/test_whole_vlm.py --model-id /data/llava-v1.6-vicuna-7b --batch 4``
 
-   .. code:: shell
-
-      CHIP_MAP=0,1 torchrun --nproc_per_node 2 --nnodes 1 tests/soph_test/test_whole_llava.py  --batch=4
-
-通过text-generation-launcher启动LLaVa-Next推理
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+通过text-generation-launcher启动LLaVa-Next/QWen2.5-VL推理
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 1. 启动推理服务器 在TGI docker中启动推理服务器：
 
    .. code:: shell
 
       text-generation-launcher --model-id /data/llava-v1.6-vicuna-7b/  --hostname 0.0.0.0 -p 80
+      text-generation-launcher --model-id /data/Qwen2.5-VL-7B-Instruct --hostname 0.0.0.0 -p 80 --max-batch-prefill-tokens 14999 --max-total-tokens 15000
 
 2. 发送推理请求
 
@@ -423,7 +489,8 @@ Qwen2-72b推理性能
 准确率测试
 ----------
 
-目前支持在\ ``MMLU``\ 和\ ``C-Eval``\ 两个数据集上对TGI服务进行端到端准确率测试。
+纯文本准确度测试：目前支持在\ ``MMLU``\ 和\ ``C-Eval``\ 两个数据集上对TGI服务进行端到端准确率测试。
+多模态准确度测试：目前支持在\ ``MMMU``\ 这个数据集上对TGI多模态服务进行端到端准确率测试。
 
 如果使用该项目提供的准确性测试脚本，需要在host端安装一些python依赖包：
 
@@ -454,6 +521,20 @@ https://huggingface.co/datasets/ceval/ceval-exam/resolve/main/ceval-exam.zip
    mv data.tar data/mmlu
    cd data/mmlu; tar xf data.tar
 
+MMMU数据集下载地址： https://huggingface.co/datasets/MMMU/MMMU
+
+.. code:: shell
+
+   mkdir data
+   cd data
+   git clone https://huggingface.co/datasets/MMMU/MMMU
+
+启动TGI服务
+~~~~~~~~~~~
+
+按照章节 `部署推理服务 <#部署推理服务>`__
+通过docker启动TGI推理服务，服务启动成功后可进行准确性测试。
+
 .. _准确率测试-1:
 
 准确率测试
@@ -474,12 +555,52 @@ docker。进入\ ``evaluation``\ 目录执行对应脚本可进行准确性测�
    python eval/evaluate_chat_mmlu.py -d data/mmlu/data/ -s results/mmlu_chat/ --ip 127.0.0.1 --port 8080
    python eval/evaluate_ceval.py -d data/ceval/ -s results/ceval/ --ip 127.0.0.1 --port 8080
    python eval/evaluate_chat_ceval.py -d data/ceval/ -s results/ceval_chat/ --ip 127.0.0.1 --port 8080
+   python eval/evaluate_mmmu.py -d data/MMMU --ip 127.0.0.1 --port 8080
 
 Chat模式 VS Generation模式：
 
 -  Generation模式只会生成一个token，即答案选项。
 
 -  Chat模式会生成整个推理过程，包含答案选项。
+
+Prefix-Caching功能测试
+----------------------
+
+功能介绍
+~~~~~~~~
+
+Prefix-Caching的核心思想是缓存系统提示和历史对话中的 KV
+Cache，以便在后续请求中复用，从而减少首次 Token
+的计算开销。在长系统提示以及多轮对话的场景下，当一个新的请求到来的时候，通过前缀匹配查找新的请求是否命中缓存，如果命中了缓存，会复用KV
+Cache来完成这次请求。因此Prefix-Caching能够实现跨请求的 KV Cache
+复用，从而显著提升 prefill 的性能，并降低新一轮请求的首次 Token
+计算时间（Time To First Token，TTFT）。
+
+测试方法
+~~~~~~~~
+
+1. 启动推理服务
+
+首先进入docker并使用text-generation-launcher启动推理服务，打开Prefix-Caching功能，关闭指令缓存(排除指令缓存带来的性能收益)。以Qwen2-7B模型为例：
+
+.. code:: shell
+
+   PREFIX_CACHING=1 DISABLE_CACHE=1 text-generation-launcher --model-id /data/Qwen2-7B-Instruct --hostname 127.0.0.1 -p 8020
+
+2. 运行测试脚本
+
+当服务成功Connected后，打开一个新的终端并进入同一个docker，运行测试脚本。
+
+设计了4个测试问题，分别放在long_question_1.txt，long_question_2.txt，long_question_3.txt，long_question_4.txt文件中。这4个问题以同一篇文章作为背景，在文章末尾给出4个简短的问题。为了模拟长系统提示以及多轮对话的场景，运行脚本将4个测试问题按照顺序发送到推理服务中：
+
+.. code:: shell
+
+   cd /workspace/text-generation-inference/evaluation/test_prefix_caching/
+   bash emulate_1_user_prefix.sh
+
+其中，在测试脚本中首先发送了一个短问题long_question_0.txt，作用是排除第一次启动服务的其它耗时，因此不关注其推理时间。
+4个测试问题均输出一个token来测试prefill
+的性能，对比long_question_1.txt与之后命中缓存的问题long_question_2.txt，long_question_3.txt，long_question_4.txt的首token耗时，可以计算Prefix-Caching的收益。
 
 开发者指南
 ----------
@@ -547,6 +668,10 @@ Chat模式 VS Generation模式：
 | ``CHIP_MAP``             | 芯片                     | -           |
 |                          | 映射，用于指定使用的芯片 |             |
 |                          | ID。                     |             |
++--------------------------+--------------------------+-------------+
+| ``PREFIX_CACHING``       | 是否开                   | ``0``       |
+|                          | 启前缀缓存功能，\ ``1``  |             |
+|                          | 启用，\ ``0`` 关闭。     |             |
 +--------------------------+--------------------------+-------------+
 
 导出中间结果并查看

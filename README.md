@@ -41,6 +41,8 @@ TGI项目代码、docker镜像、主要模型权重/数据集等资源在 FTP �
 
 ### Docker环境
 
+#### X86 平台
+
 从 FTP 服务器上`LLMs/text-generation-inference/daily_build/latest_release` 目录下拉取docker镜像并加载：
 
 ```shell
@@ -53,7 +55,23 @@ bunzip2 -c docker-soph_tgi-<TAG>.tar.bz2 | docker load
 docker build -t soph_tgi:3.1.0-slim -f Dockerfile_sophon_slim .
 ```
 
+#### RISC-V 平台
+
+从 FTP 服务器上`LLMs/text-generation-inference/daily_build/latest_release` 目录下拉取docker镜像并加载：
+
+```shell
+bunzip2 -c docker-soph_tgi_riscv-<TAG>.tar.bz2 | docker load
+```
+
+（可选）如有需要可以手动编译docker镜像
+
+```shell
+docker build -t soph_tgi_riscv:3.1.0 -f Dockerfile_riscv .
+```
+
 ### 驱动及Runtime环境
+
+#### X86 平台
 
 驱动和运行时软件包在 FTP 服务器`ftp://172.28.141.89/sg2260/tpuv7-runtime/`对应目录的`PCIe/x86_6/`下，下载和安装即可。
 
@@ -73,6 +91,25 @@ dpkg -i tpuv7-runtime-dev_1.1.3_amd64.deb
 
 关于 TPUV7-RUNTIME 详细说明参见 FTP 服务器`/sg2260/tpuv7-runtime/daily_build/latest_release/Doc/` 目录下《TPUV7-RUNTIME快速入门指南.pdf》。
 
+#### RISC-V 平台
+
+驱动和运行时软件包在 FTP 服务器`ftp://172.28.141.89/sg2260/tpuv7-runtime/`对应目录的`PCIe/riscv64/`下，下载和安装即可。
+
+以  `1.1.3` 版本为例，下载的文件如下：
+```shell
+tpuv7-driver_1.1.3_riscv64.rpm
+tpuv7-runtime_1.1.3_riscv64.rpm
+tpuv7-runtime-dev_1.1.3_riscv64.rpm
+```
+对应安装命令：
+```shell
+rpm -i tpuv7-driver_1.1.3_riscv64.rpm
+rpm -i tpuv7-runtime_1.1.3_riscv64.rpm
+rpm -i tpuv7-runtime-dev_1.1.3_riscv64.rpm
+```
+安装完成后，可执行`tpu-smi` 命令查看芯片状态。
+
+关于 TPUV7-RUNTIME 详细说明参见 FTP 服务器`/sg2260/tpuv7-runtime/daily_build/latest_release/Doc/` 目录下《TPUV7-RUNTIME快速入门指南.pdf》。
 
 ### docker 启动模型推理服务
 
@@ -95,6 +132,7 @@ docker run --privileged -td --restart always \
 说明：
 1. Cmodel模式下无需映射device，但需要映射 Runtime 目录。
 2. `CMODEL_FAST_EXEC=1` 环境变量可以指定是否用oneDNN加速Cmodel推理。
+3. RISC-V平台下，需要指定image为soph_tgi_riscv:3.1.0
 
 #### Device 推理
 
@@ -115,6 +153,8 @@ docker run --privileged -td --restart always \
 1. Device推理时需要将device和runtime目录映射到docker容器内。
 2. c2c topo默认顺序为`0,1,2,3,4,5,6,7`，若实际topo和默认topo不一致，需要在创建docker时添加CHIP_MAP环境变量，如`-e CHIP_MAP=x,x,x,x`
 3. `SHARD_NUM` 表示使用并行推理的芯片数量，目前在llama2-7b上测试过单芯，在llama2-7b上测试过双芯
+4. SOC模式时，不要设置`SHARD_NUM`和`CHIP_MAP`
+3. RISC-V平台下，需要指定image为soph_tgi_riscv:3.1.0
 
 
 docker容器创建后将自动启动TGI服务，在服务启动成功后可向服务器发送POST请求
@@ -189,6 +229,8 @@ curl localhost:8080/v1/chat/completions \
               --entrypoint /bin/bash \
               soph_tgi:3.2.0-slim
     ```
+
+    说明：RISC-V平台下，需要指定image为soph_tgi_riscv:3.1.0
 
 2. 进入docker容器，进入`/usr/src/server`目录并初始化环境：
 
