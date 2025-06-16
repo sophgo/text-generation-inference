@@ -284,7 +284,8 @@ def weight_reorder(model_id, quantize, dtype):
 
     quant_config = _get_quantizer_config(model_id, None)
 
-    reorder_path = f"{model_id}-reorder"
+    reorder_cache_pth = os.path.join(os.getenv('HF_HOME'), '.reorder_cache')
+    reorder_path = os.path.join(reorder_cache_pth, model_id.rstrip('/').split('/')[-1])
     if not os.path.exists(reorder_path) and dist.RANK == 0:
         logger.warning(f"Start weight reorder process...")
         if quantize in ["gptq", 'awq']:

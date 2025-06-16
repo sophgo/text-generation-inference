@@ -37,7 +37,7 @@ TGI项目代码、docker镜像、主要模型权重/数据集等资源在 FTP �
 
 从[Hugging Face](https://huggingface.co/models)、[ModelScope](https://modelscope.cn/models)、[gitee AI](https://ai.gitee.com/models) 等社区下载模型权重到本地。
 
-> *注意*：对于量化模型，我们会在初次运行该模型时对模型权重进行重排处理，处理后的模型保存在模型权重同级目录`<MODEL_NAME>-reorder`中。由于版本的升级，权重处理逻辑可能会发生改变，因此在更新TGI版本时应该删除重排的权重文件目录以便于重新生成。
+> *注意*：对于量化模型，我们会在初次运行该模型时对模型权重进行重排处理，处理后的模型保存在`/data/.reorder_cache/<MODEL_NAME>`中。由于版本的升级，权重处理逻辑可能会发生改变，因此在更新TGI版本时应该删除重排的权重文件目录以便于重新生成。
 
 ### Docker环境
 
@@ -581,3 +581,24 @@ docker pull ghcr.io/huggingface/text-generation-inference:latest
     make gen-server
     ```
 3. 按照前文步骤在TGI docker内启动推理服务。
+
+
+## 批量测试说明
+
+### 环境准备
+
+1. 下载要测试的text-generation-inference镜像并创建容器，
+2. 安装对应的驱动和runtime
+3. 下载并检查权重
+    1. 权重校验
+      ```shell
+      cd /usr/src/server
+      python3 sophtools/check_sha256.py --model-id <MODEL_PATH>
+      ```
+    2. 删除重排权重缓存
+ 
+      TGI版本升级后权重重排逻辑可能会发生变化，需删除重排权重的缓存
+      ```shell
+      rm -rf /data/.reorder_cache/
+      ```
+4. 执行测试脚本
