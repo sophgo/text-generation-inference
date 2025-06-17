@@ -4,6 +4,7 @@ class LLMQualityChecker:
     def __init__(self, base_url="https://www.sophnet.com/api/open-apis/v1"):
         from openai import OpenAI
         api_key = os.getenv("API_KEY", "")
+        assert len(api_key) > 0, "Environment \"API_KEY\" must be provided."
         self.client = OpenAI(api_key=api_key, base_url=base_url)
 
         import logging

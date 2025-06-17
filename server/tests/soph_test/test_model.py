@@ -2,7 +2,6 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 import torch.distributed
-import logging
 from PIL import Image
 import base64
 import os, time
@@ -22,9 +21,15 @@ import soph_config
 from loguru import logger
 from datetime import datetime
 RANK = int(os.environ.get("LOCAL_RANK", "0"))
+WORLD_SIZE = int(os.getenv('WORLD_SIZE', '1'))
 MAX_IMG_TOKEN = soph_config.MAX_IMG_TOKEN
 ENABLE_PROFILE = soph_config.ENABLE_PROFILE
 BOOK_KEEPING = soph_config.PROFILE_BOOK_KEEPING
+
+log_file = f"{os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))}/run_local_{RANK}.log"
+if os.path.exists(log_file):
+    os.remove(log_file)
+logger.add(log_file, level=soph_config.SLOG_LEVEL)
 
 def parse_args():
     parser = argparse.ArgumentParser()
@@ -45,7 +50,7 @@ def parse_args():
     parser.add_argument(
         "--input-length",
         type=int,
-        default=13,
+        default=4096,
         help="If specified, input tokens will be padded to this length",
     )
     parser.add_argument(
@@ -75,7 +80,14 @@ def parse_args():
         help="Quality check of Generated text. API_KEY is required for this mode.",
     )
 
-    return parser.parse_args()
+    args = parser.parse_args()
+
+    if args.mode == "chat" and "--input-length" in sys.argv:
+        logger.warning("input tokens will only be truncated but not be padded to input-length when --mode is chat.")
+    if args.quality_check and not os.getenv('API_KEY'):
+        parser.error("API_KEY must be provide for --quality-check.")
+
+    return args
 
 
 def apply_chat_template(question):
@@ -156,7 +168,7 @@ def gen_test_batch(
                 with open('questions.txt', 'r', encoding='utf-8') as f:
                     questions = [line.strip() for line in f.readlines() if line.strip() and not line.startswith('#')]
                 if len(questions) < batch_size:
-                    logging.error(f'Size mismatch: The number of questions is {len(questions)}, which is smaller than {batch_size}.')
+                    logger.error(f'Size mismatch: The number of questions is {len(questions)}, which is smaller than {batch_size}.')
             else:
                 questions = [
                     "What is Deep Learning?",
@@ -342,6 +354,7 @@ def test_whole_model(
     del cache_manager
     logger.info(f"-----------------------------")
 
+    quality_results = []
     if RANK == 0:
         print(f'========================== Test Summary ==========================')
         print(f'FTL: {FTL_ms:.1f} ms')
@@ -353,16 +366,17 @@ def test_whole_model(
             for i, (prompt, generated) in enumerate(zip(input_text.values(), generated_text.values())):
                 if prompt not in list(input_text.values())[:i] or 1:
                     res = quality_checker.check_quality(prompt=prompt, generated=generated)
+                    quality_results.append(res)
                     print(f'### Quality Check for Batch {i}: \n{res}')
         print(f'==================================================================')
 
-    return input_text, generated_text, FTL_ms, TPS
+    return input_text, generated_text, FTL_ms, TPS, quality_results
 
 
 if __name__ == '__main__':
     args = parse_args()
     logger.warning(f'ARGS: {args}')
-    input_text, generated_text, FTL_ms, TPS = test_whole_model(
+    input_text, generated_text, FTL_ms, TPS, quality_results = test_whole_model(
         model_id=args.model_id,
         dtype=args.dtype,
         batch=args.batch,
@@ -385,8 +399,10 @@ if __name__ == '__main__':
                     "mode": args.mode,
                     "text_input": input_text,
                     'text_generated': generated_text,
+                    "TP": WORLD_SIZE,
                     "FTL_ms": FTL_ms,
                     "TPS": TPS,
+                    "quality": quality_results
                 }
             ]
         )
@@ -409,7 +425,8 @@ if __name__ == '__main__':
 --input-length: 可选参数，若指定，输入token将被填充为该长度。
 --max-new-tokens: 可选参数，指定要生成的最大token数，默认值为 128。
 --mode: 可选参数，指定运行模式，可选值为 chat 和 generate，默认值为 generate。
---save-results: 可选参数，指定该参数后，测试结果将保存至 results_RANK.csv 文件中。
+--quality-check: 可选参数，模型生成文本质量检查，如果设置该参数则需要提供SophNet API_KEY。
+--save-results: 可选参数，指定该参数后，测试结果将保存至 results_{RANK}.csv 文件中。
 
 使用例子:
 1. 生成模式下测试多模态 LLaVA 模型:
@@ -420,4 +437,7 @@ python test_model.py --model-id /data/llama-2-7b-chat-hf/ --max-new-tokens=20 --
 
 3. 测试多芯并行推理结果:
 CHIP_MAP=0,1 torchrun --nproc_per_node 2 --nnodes 1 test_model.py --model-id /data/llama-2-7b-chat-hf/ --max-new-tokens 20 --batch 4 --mode chat --save-results
+
+4. 测试多芯并行推理结果:
+API_KEY=XXX torchrun --nproc_per_node 2 --nnodes 1 test_model.py --model-id /data/llama-2-7b-chat-hf/ --max-new-tokens 20 --batch 4 --mode chat --save-results
 """
