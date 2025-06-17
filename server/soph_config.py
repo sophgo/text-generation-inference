@@ -21,8 +21,6 @@ ENABLE_TORCH_PROFILE = int(os.getenv("ENABLE_TORCH_PROFILE", "0"))
 PROFILE_BOOK_KEEPING = int(os.getenv("PROFILE_BOOK_KEEPING", "1"))
 PROFILE_STARTING_TOKEN = int(os.getenv("PROFILE_STARTING_TOKEN", "1"))
 
-MAX_TOTAL_TOKENS = int(os.getenv('MAX_TOTAL_TOKENS', '4046'))
-
 RANK = int(os.getenv("RANK", "0"))
 WORLD_SIZE = int(os.getenv("WORLD_SIZE", "1"))
 

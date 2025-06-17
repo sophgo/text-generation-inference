@@ -1633,8 +1633,7 @@ class FlashCausalLM(Model):
                         num_blocks * BLOCK_SIZE, model_max_length, max_position_embeddings
                     )
                 else:
-                    # max_total_tokens = sum(batch.cache_lengths)
-                    max_total_tokens = soph_config.MAX_TOTAL_TOKENS
+                    max_total_tokens = sum(batch.cache_lengths+batch.input_lengths)
 
             if max_input_tokens is None:
                 max_input_tokens = max_total_tokens - 1
@@ -2124,9 +2123,6 @@ class FlashCausalLM(Model):
                 # We remove (len(batch) - 1) to always have enough space for at least a single decode
                 # for the remaining requests -1 because the first request does not need to be removed from the budget
                 # (ex: you have one request in the batch, you want it to take the full budget not budget -1)
-                if SYSTEM == 'sophtpu' and get_max_prefill_tokens() is None:
-                    MAX_PREFILL_TOKENS = soph_config.MAX_PREFILL_TOKENS
-                    set_max_prefill_tokens(MAX_PREFILL_TOKENS)
                 batch_budget = get_max_prefill_tokens() - (len(batch) - 1)
                 # We reverse to prioritize older requests
                 # zip() is not reversible so reverse the underlying lists instead

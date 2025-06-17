@@ -333,22 +333,10 @@ class FlashLlamaAttention(torch.nn.Module):
         value = kv_view(value)
 
         block_size = kv_cache.value.shape[1]
-        if cu_seqlen_prefill is not None:
-            # prefill
-            save_slots = block_tables
-            fetch_slots = block_tables
-            slots_size = save_slots.size(1)
-            fetch_size = save_slots.size(1)
-            torch.ops.my_ops.paged_attention(attn_output[1], query, key, value, kv_cache.key, kv_cache.value,
-                                              cos, sin, input_lengths, cache_lengths, save_slots, fetch_slots, mask,
-                                              value.size(-1), slots_size, fetch_size, max_s, block_size, self.softmax_scale, 2)
-        else :
-            # decode
-            save_slots = slots.unsqueeze(1)
-            fetch_slots = block_tables
-            torch.ops.my_ops.llama_attention(attn_output[1], query, key, value, kv_cache.key, kv_cache.value,
-                                             cos, sin, input_lengths+cache_lengths, save_slots, fetch_slots, mask,
-                                             block_tables.size(1), max_s, block_size, self.softmax_scale, 3)
+        mode_tensor = torch.where(input_lengths > 1)[0]
+        torch.ops.my_ops.hybrid_attention(attn_output[1], mode_tensor, query, key, value, kv_cache.key, kv_cache.value,
+                                        cos, sin, input_lengths, cache_lengths, input_lengths+cache_lengths, slots, block_tables, mask,
+                                        block_tables.size(1), max_s, block_size, self.softmax_scale)
         if self.quantized:
             out = self.o_proj(attn_output[1].view(-1, self.num_heads * self.head_size), output=attn_output[2])
         else:
