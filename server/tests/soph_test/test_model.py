@@ -80,6 +80,12 @@ def parse_args():
         help="Quality check of Generated text. API_KEY is required for this mode.",
     )
 
+    parser.add_argument(
+        "--save-json",
+        type=str,
+        help="Save outputs to specified file in json format.",
+    )
+
     args = parser.parse_args()
 
     if args.mode == "chat" and "--input-length" in sys.argv:
@@ -305,7 +311,7 @@ def test_whole_model(
     for repeat_i in range(2):
         logger.warning(f'================================ Run iter: {repeat_i + 1} ================================')
         if repeat_i > 0 and ENABLE_PROFILE:
-               torch.ops.my_ops.enable_profile(int(1e6), BOOK_KEEPING)
+            torch.ops.my_ops.enable_profile(int(1e6), BOOK_KEEPING)
         cache_manager, next_batch = init_cache_and_batch(model, model_type, batch, input_length, max_new_tokens, chat_mode)
         input_text = {i: model.tokenizer.decode(tokens) for i, tokens in enumerate(next_batch.all_input_ids)}
         input_tokens_len = [len(b) for b in next_batch.all_input_ids]
@@ -370,21 +376,47 @@ def test_whole_model(
                     print(f'### Quality Check for Batch {i}: \n{res}')
         print(f'==================================================================')
 
-    return input_text, generated_text, FTL_ms, TPS, quality_results
+    return input_text, generated_text, input_tokens_len, generated_tokens_len, FTL_ms, TPS, quality_results
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     args = parse_args()
-    logger.warning(f'ARGS: {args}')
-    input_text, generated_text, FTL_ms, TPS, quality_results = test_whole_model(
+    logger.warning(f"ARGS: {args}")
+    (
+        input_text,
+        generated_text,
+        real_input_len,
+        real_output_len,
+        FTL_ms,
+        TPS,
+        quality_results,
+    ) = test_whole_model(
         model_id=args.model_id,
         dtype=args.dtype,
         batch=args.batch,
         input_length=args.input_length,
         max_new_tokens=args.max_new_tokens,
-        chat_mode=args.mode=='chat',
+        chat_mode=args.mode == "chat",
         quality_check=args.quality_check,
     )
+    if args.save_json and RANK == 0:
+        import json
+        with open(args.save_json, "w", encoding="utf-8") as f:
+            json.dump(
+                {
+                    "FTL_ms": FTL_ms,
+                    "TPS": TPS,
+                    "text_input": input_text,
+                    "text_generated": generated_text,
+                    "real_input_len": real_input_len,
+                    "real_output_len": real_output_len,
+                    "quality": quality_results,
+                },
+                f,
+                ensure_ascii=False,
+                indent=4,
+            )
+        logger.info(f"Results saved to {args.save_json}")
     if args.save_results and RANK == 0:
         import pandas as pd
         df = pd.DataFrame(
@@ -398,16 +430,20 @@ if __name__ == '__main__':
                     "max_new_tokens": args.max_new_tokens,
                     "mode": args.mode,
                     "text_input": input_text,
-                    'text_generated': generated_text,
+                    "text_generated": generated_text,
+                    "real_input_len": real_input_len,
+                    "real_output_len": real_output_len,
                     "TP": WORLD_SIZE,
                     "FTL_ms": FTL_ms,
                     "TPS": TPS,
-                    "quality": quality_results
+                    "quality": quality_results,
                 }
             ]
         )
-        output_file = f'results_{soph_config.RANK}.csv'
-        df.to_csv(output_file, mode='a', header=not os.path.exists(output_file), index=False)
+        output_file = f"results_{soph_config.RANK}.csv"
+        df.to_csv(
+            output_file, mode="a", header=not os.path.exists(output_file), index=False
+        )
         logger.info(f"Results saved to {output_file}")
 
 # python test_model.py --model-id /data/llama-2-7b-chat-hf/ --max-new-tokens=20 --mode chat
