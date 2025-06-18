@@ -476,6 +476,40 @@ bash emulate_1_user_prefix.sh
 其中，在测试脚本中首先发送了一个短问题long_question_0.txt，作用是排除第一次启动服务的其它耗时，因此不关注其推理时间。
 4个测试问题均输出一个token来测试prefill 的性能，对比long_question_1.txt与之后命中缓存的问题long_question_2.txt，long_question_3.txt，long_question_4.txt的首token耗时，可以计算Prefix-Caching的收益。
 
+## Prefill-Chunking功能测试
+
+### 功能介绍
+当前推理框架中，Prefill阶段因密集计算表现为Compute-bound，而Decode阶段因频繁访存表现为Memory-bound，导致硬件资源利用不均衡。
+针对这一问题，Prefill-Chunking（预填充分块）将Prefill请求的 prompts 切分为多个长短大致相同的 chunks，在这些 chunks 做Prefill的同一时刻捎带处理其他已就绪的 Decode 请求，也就是将处于 Prefill 阶段的请求与处于 Decode 阶段的请求组成一个批次（batch）进行计算，从而实现算力和带宽的利用率最大化。
+此外，Prefill-Chunking功能也优化了用户体验。具体来说，传统实现中，TGI服务实例在同一时刻仅能处理单一阶段（Prefill优先），高并发时Decode易被阻塞，引发Token输出延迟。而Prefill-Chunking功能可以实现Decode Token连续输出，无需等待其他Prefill完成。
+
+不过，当前架构暂不支持指令级并行，导致batch内的Decode和Prefill仍需顺序处理。这种做法虽然无法实现带宽和算力的利用率最大化，但能有效缓解Decode阻塞问题，提升用户体验。
+
+### 测试方法
+
+1. 启动推理服务
+
+首先进入docker并使用以下命令启动推理服务（以Qwen2-7B模型为例），开启Prefill-Chunking功能，并设置多个请求总共可以处理的最大的prefill token数量：
+
+```shell
+PREFILL_CHUNKING=1 text-generation-launcher --model-id /data/Qwen2-7B-Instruct --hostname 127.0.0.1 -p 8020 --max-batch-prefill-tokens 500
+```
+
+功能验证：若终端输出```Using prefill chunking = True```，表明功能已启用。
+注意：当前仅支持单次切块，对prefill做多次切块的情况尚未支持。
+
+2. 运行测试脚本
+
+服务启动后，在新终端中进入同一Docker容器，执行测试脚本：
+
+```shell
+cd /workspace/text-generation-inference/evaluation/test_prefill_chunking/
+bash emulate_4_users_prefill_chunking.sh
+```
+这里设计了5个测试问题，每个问题的token数量约为600。将max-batch-prefill-tokens参数设置为500可以实现对prefill做单次切块。
+运行测试脚本，会同时将这5个问题发送到推理服务中，以模拟多轮对话场景。测试完成后，脚本所在目录将生成日志文件run_*_prefill.log。
+通过检查日志中的输出结果可以验证功能的正确性：若输出内容通顺、连贯且合理，则证明prefill-chunking功能正常。
+
 
 ## 开发者指南
 
@@ -503,6 +537,7 @@ bash emulate_1_user_prefix.sh
 | `RANK`               | 当前进程的 rank ID，用于分布式推理/训练。              | `0`               |
 | `CHIP_MAP`           | 芯片映射，用于指定使用的芯片 ID。                           | - |
 | `PREFIX_CACHING`     | 是否开启前缀缓存功能，`1` 启用，`0` 关闭。                 | `0`               |
+| `PREFILL_CHUNKING`   | 是否开启预填充分块功能，`1` 启用，`0` 关闭。                 | `0`               |
 
 ### 导出中间结果并查看
 
