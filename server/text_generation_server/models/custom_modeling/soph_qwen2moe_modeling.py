@@ -257,7 +257,7 @@ class FlashQwen2moeAttention(torch.nn.Module):
         adapter_data,
         mask,
         attn_output,
-        layer_idx,
+        mode_tensor,
     ):
         if self.quantized and cu_seqlen_prefill is not None:
             qkv = self.query_key_value_dequant(hidden_states, adapter_data)
@@ -278,7 +278,6 @@ class FlashQwen2moeAttention(torch.nn.Module):
         key = kv_view(key)
         value = kv_view(value)
         block_size = kv_cache.value.shape[1]
-        mode_tensor = torch.where(input_lengths > 1)[0]
         torch.ops.my_ops.hybrid_attention(attn_output[1], mode_tensor, query, key, value, kv_cache.key, kv_cache.value,
                                         cos, sin, input_lengths, cache_lengths, input_lengths+cache_lengths, slots, block_tables, mask,
                                         block_tables.size(1), max_s, block_size, self.softmax_scale)
@@ -470,7 +469,7 @@ class Qwen2moeLayer(nn.Module):
         shared_expert_output,
         default_device,
         default_dtype,
-        layer_idx,
+        mode_tensor,
     ):
         res = self.input_layernorm(rms_buffer, hidden_states, residual)
         # Self Attention
@@ -488,7 +487,7 @@ class Qwen2moeLayer(nn.Module):
             adapter_data,
             mask,
             attn_buffer,
-            layer_idx,
+            mode_tensor,
         )
         attn_res = self.post_attention_layernorm(
             rms_buffer, attn_output, res
@@ -608,6 +607,7 @@ class Qwen2moeModel(torch.nn.Module):
         attn_buffer.append(inputs_embeds.new_empty((inputs_embeds.shape[0], self.num_heads, self.head_size)))
         attn_buffer.append(torch.empty_like(inputs_embeds))
         rms_buffer = torch.empty_like(inputs_embeds)
+        mode_tensor = torch.where(input_lengths > 1)[0]
         hidden_states = inputs_embeds
 
         cos, sin = self.rotary_emb.get_cos_sin(
@@ -642,7 +642,7 @@ class Qwen2moeModel(torch.nn.Module):
                 shared_expert_output,
                 default_device,
                 default_dtype,
-                i,
+                mode_tensor,
             )
         self.norm(rms_buffer, hidden_states, residual)
         return rms_buffer

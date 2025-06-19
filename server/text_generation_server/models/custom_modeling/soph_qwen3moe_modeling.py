@@ -262,6 +262,7 @@ class FlashQwen3moeAttention(torch.nn.Module):
         attn_output,
         query,
         key,
+        mode_tensor
     ):
         if self.quantized and cu_seqlen_prefill is not None:
             qkv = self.query_key_value_dequant(hidden_states, adapter_data)
@@ -287,7 +288,6 @@ class FlashQwen3moeAttention(torch.nn.Module):
         self.k_norm(key, k)
 
         block_size = kv_cache.value.shape[1]
-        mode_tensor = torch.where(input_lengths > 1)[0]
         torch.ops.my_ops.hybrid_attention(attn_output[1], mode_tensor, query, key, value, kv_cache.key, kv_cache.value,
                                         cos, sin, input_lengths, cache_lengths, input_lengths+cache_lengths, slots, block_tables, mask,
                                         block_tables.size(1), max_s, block_size, self.softmax_scale)
@@ -508,6 +508,7 @@ class Qwen3moeLayer(nn.Module):
         gathered_experts_out_buf,
         default_device,
         default_dtype,
+        mode_tensor
     ):
         res = self.input_layernorm(rms_buffer, hidden_states, residual)
         # Self Attention
@@ -527,6 +528,7 @@ class Qwen3moeLayer(nn.Module):
             attn_buffer,
             query_buffer,
             key_buffer,
+            mode_tensor
         )
         attn_res = self.post_attention_layernorm(
             rms_buffer, attn_output, res
@@ -620,7 +622,7 @@ class Qwen3moeModel(torch.nn.Module):
                 self.num_experts_per_tok,
                 inputs_embeds.size(1),
                 device=default_device, dtype=default_dtype)
-
+        mode_tensor = torch.where(input_lengths > 1)[0]
         hidden_states = inputs_embeds
         cos, sin = self.rotary_emb.get_cos_sin(
             position_ids, max_s, default_dtype
@@ -654,6 +656,7 @@ class Qwen3moeModel(torch.nn.Module):
                 gathered_experts_out_buf,
                 default_device,
                 default_dtype,
+                mode_tensor,
             )
         self.norm(rms_buffer, hidden_states, residual)
         return rms_buffer

@@ -328,6 +328,7 @@ class DeepseekV2Attention(torch.nn.Module):
         max_s: int,
         mask,
         attention_output,
+        mode_tensor
     ):
         if self.q_lora_rank is None:
             query = self.q_proj(hidden_states)
@@ -370,7 +371,6 @@ class DeepseekV2Attention(torch.nn.Module):
         value = paded_value
 
         block_size = kv_cache.value.shape[1]
-        mode_tensor = torch.where(input_lengths > 1)[0]
         torch.ops.my_ops.hybrid_attention(attention_output[1], mode_tensor, query, key, value, kv_cache.key, kv_cache.value,
                                         cos, sin, input_lengths, cache_lengths, input_lengths+cache_lengths, slots, block_tables, mask,
                                         block_tables.size(1), max_s, block_size, self.softmax_scale)
@@ -566,7 +566,8 @@ class DeepseekV2Layer(nn.Module):
         gathered_experts_out_buf: torch.Tensor,
         shared_expert_out_buf: torch.Tensor,
         default_device,
-        default_dtype
+        default_dtype,
+        mode_tensor
     ):
         res = self.input_layernorm_soph(rms_buffer, hidden_states, residual)
 
@@ -583,7 +584,8 @@ class DeepseekV2Layer(nn.Module):
             cache_lengths,
             max_s,
             mask,
-            attn_buffer
+            attn_buffer,
+            mode_tensor
         )
         # import pdb
         # pdb.set_trace()
@@ -691,7 +693,7 @@ class DeepseekV2Model(torch.nn.Module):
         mlp_buffer = self.mlp_buffer
         rms_buffer = self.rms_buffer
         attn_buffer = self.attn_buffer
-
+        mode_tensor = torch.where(input_lengths > 1)[0]
         # Get rotary cos and sin for this forward
         # Avoid to index in each layer
         cos, sin = self.rotary_emb.get_cos_sin(
@@ -728,7 +730,8 @@ class DeepseekV2Model(torch.nn.Module):
                 self.gathered_experts_out_buf,
                 self.shared_expert_out_buf,
                 default_device,
-                default_dtype
+                default_dtype,
+                mode_tensor
             )
 
         self.norm_soph(rms_buffer, hidden_states, residual)

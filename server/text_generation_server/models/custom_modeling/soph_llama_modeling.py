@@ -313,7 +313,8 @@ class FlashLlamaAttention(torch.nn.Module):
         max_s,
         adapter_data,
         mask,
-        attn_output
+        attn_output,
+        mode_tensor
     ):
         if self.quantized:
             qkv = self.query_key_value(hidden_states, adapter_data, output=attn_output[0])
@@ -333,7 +334,6 @@ class FlashLlamaAttention(torch.nn.Module):
         value = kv_view(value)
 
         block_size = kv_cache.value.shape[1]
-        mode_tensor = torch.where(input_lengths > 1)[0]
         torch.ops.my_ops.hybrid_attention(attn_output[1], mode_tensor, query, key, value, kv_cache.key, kv_cache.value,
                                         cos, sin, input_lengths, cache_lengths, input_lengths+cache_lengths, slots, block_tables, mask,
                                         block_tables.size(1), max_s, block_size, self.softmax_scale)
@@ -428,7 +428,8 @@ class FlashLlamaLayer(nn.Module):
         mask,
         attn_buffer,
         mlp_buffer,
-        rms_buffer
+        rms_buffer,
+        mode_tensor
     ):
         # logger.debug(f'Enter FlashLlamaLayer...')
         res = self.input_layernorm_soph(rms_buffer, hidden_states, residual)
@@ -448,7 +449,8 @@ class FlashLlamaLayer(nn.Module):
             max_s,
             adapter_data,
             mask,
-            attn_buffer
+            attn_buffer,
+            mode_tensor
         )
         # logger.debug(f'After self_attn, <attn_output> shape: {attn_output.shape}')
 
@@ -651,6 +653,7 @@ class FlashLlamaModel(torch.nn.Module):
         mlp_buffer = self.mlp_buffer
         rms_buffer = self.rms_buffer
         attn_buffer = self.attn_buffer
+        mode_tensor = torch.where(input_lengths > 1)[0]
         hidden_states = inputs_embeds
         # Get rotary cos and sin for this forward
         # Avoid to index in each layer
@@ -685,6 +688,7 @@ class FlashLlamaModel(torch.nn.Module):
                 attn_buffer,
                 mlp_buffer,
                 rms_buffer,
+                mode_tensor,
             )
 
         self.norm_soph(rms_buffer, hidden_states, residual)

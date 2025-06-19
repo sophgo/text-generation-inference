@@ -174,6 +174,7 @@ class Qwen3Attention(torch.nn.Module):
         prefill_cache_indices,
         mask,
         attention_output,
+        mode_tensor,
         query,
         key,
     ):
@@ -198,7 +199,6 @@ class Qwen3Attention(torch.nn.Module):
         self.k_norm(key, k)
 
         block_size = kv_cache.value.shape[1]
-        mode_tensor = torch.where(input_lengths > 1)[0]
         torch.ops.my_ops.hybrid_attention(attention_output[1], mode_tensor, query, key, value, kv_cache.key, kv_cache.value,
                                         cos, sin, input_lengths, cache_lengths, input_lengths+cache_lengths, slots, block_tables, mask,
                                         block_tables.size(1), max_s, block_size, self.softmax_scale)
@@ -286,6 +286,7 @@ class Qwen3Layer(nn.Module):
         attn_buffer,
         mlp_buffer,
         rms_buffer,
+        mode_tensor,
         query_buffer,
         key_buffer,
     ):
@@ -304,6 +305,7 @@ class Qwen3Layer(nn.Module):
             prefill_cache_indices,
             mask,
             attn_buffer,
+            mode_tensor,
             query_buffer,
             key_buffer,
         )
@@ -394,6 +396,7 @@ class Qwen3Model(torch.nn.Module):
         mlp_buffer = self.mlp_buffer
         rms_buffer = self.rms_buffer
         attn_buffer = self.attn_buffer
+        mode_tensor = torch.where(input_lengths > 1)[0]
         query_buffer = torch.empty(hidden_states.shape[0], self.num_heads, self.head_size).to(default_device).to(default_dtype)
         key_buffer = torch.empty(hidden_states.shape[0], self.num_key_value_heads, self.head_size).to(default_device).to(default_dtype)
         # Get rotary cos and sin for this forward
@@ -428,6 +431,7 @@ class Qwen3Model(torch.nn.Module):
                 attn_buffer,
                 mlp_buffer,
                 rms_buffer,
+                mode_tensor,
                 query_buffer,
                 key_buffer,
             )
