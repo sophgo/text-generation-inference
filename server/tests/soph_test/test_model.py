@@ -269,19 +269,13 @@ def gen_vlm_test_batch(
     )
 
 def init_cache_and_batch(model, model_type, batch, input_length, max_new_tokens, chat_mode):
-    if model_type in ["llava_next", "qwen2_vl"]:
+    if model_type in ["llava_next", "qwen2_vl", "qwen2_5_vl"]:
         num_blocks = math.ceil(math.ceil((input_length + max_new_tokens + MAX_IMG_TOKEN) / BLOCK_SIZE) * batch / 1024) * 1024
         cache_manager = init_kvcache(model, num_blocks)
         next_batch = gen_vlm_test_batch(
             model, batch, input_length, max_new_tokens, chat_mode
         )
-    elif model_type in ["llama", "qwen2", "qwen2_moe"]:
-        num_blocks = math.ceil(math.ceil((input_length + max_new_tokens) / BLOCK_SIZE) * batch / 1024) * 1024
-        cache_manager = init_kvcache(model, num_blocks)
-        next_batch = gen_test_batch(
-            model, batch, input_length, max_new_tokens, chat_mode
-        )
-    elif model_type in ["deepseek_v3"]:
+    elif model_type in ["llama", "qwen2", "qwen2_moe", "qwen3", "qwen3_moe", "deepseek_v3"]:
         num_blocks = math.ceil(math.ceil((input_length + max_new_tokens) / BLOCK_SIZE) * batch / 1024) * 1024
         cache_manager = init_kvcache(model, num_blocks)
         next_batch = gen_test_batch(

@@ -123,12 +123,12 @@ class KVCache:
                 key_size = head_size & 0xffff
             self.kv_cache = (
                 torch.empty(
-                    (num_blocks, BLOCK_SIZE, num_heads, key_size),
+                    (num_blocks, num_heads, BLOCK_SIZE, key_size),
                     dtype=dtype,
                     device=device,
                 ),
                 torch.empty(
-                    (num_blocks, BLOCK_SIZE, num_heads, value_size),
+                    (num_blocks, num_heads, BLOCK_SIZE, value_size),
                     dtype=dtype,
                     device=device,
                 ),
