@@ -302,10 +302,12 @@ def test_whole_model(
     )
     config_dict, _ = PretrainedConfig.get_config_dict(model_id)
     model_type = config_dict.get("model_type", None)
+
+    profile_starting_token = soph_config.PROFILE_STARTING_TOKEN
+    prof = None
+
     for repeat_i in range(2):
         logger.warning(f'================================ Run iter: {repeat_i + 1} ================================')
-        if repeat_i > 0 and ENABLE_PROFILE:
-            torch.ops.my_ops.enable_profile(int(1e6), BOOK_KEEPING)
         cache_manager, next_batch = init_cache_and_batch(model, model_type, batch, input_length, max_new_tokens, chat_mode)
         input_text = {i: model.tokenizer.decode(tokens) for i, tokens in enumerate(next_batch.all_input_ids)}
         input_tokens_len = [len(b) for b in next_batch.all_input_ids]
@@ -315,6 +317,15 @@ def test_whole_model(
         generated_tokens_len = [0 for _ in range(batch)]
         any_finished = False
         for i in range(max_new_tokens):
+            if repeat_i > 0 and ENABLE_PROFILE and i >= profile_starting_token:
+                torch.ops.my_ops.enable_profile(int(1e6), BOOK_KEEPING)
+
+            if RANK == 0 and prof is None and soph_config.ENABLE_TORCH_PROFILE and repeat_i > 0 and i >= profile_starting_token:
+                from torch.profiler import profile, ProfilerActivity
+                activities = [ProfilerActivity.CPU]
+                prof = profile(activities=activities)
+                prof.start()
+
             os.environ["TOKEN_IDX"] = str(i)
             generate_start = time.time_ns()
             generations, next_batch, (forward_ns, decode_ns) = model.generate_token(
@@ -351,6 +362,10 @@ def test_whole_model(
     )
     if repeat_i > 0 and ENABLE_PROFILE:
         torch.ops.my_ops.disable_profile()
+    if prof is not None:
+        prof.stop()
+        prof.export_chrome_trace("profile.trace.json")
+
     del cache_manager
     logger.info(f"-----------------------------")
 

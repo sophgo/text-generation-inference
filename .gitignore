@@ -38,3 +38,5 @@ cdm_profile_data_dev*
 third-party/*
 
 *.log
+
+*profile.trace.json

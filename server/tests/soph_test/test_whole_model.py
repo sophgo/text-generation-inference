@@ -257,7 +257,7 @@ def test_whole_model(
             if it > 0 and enable_profile and i >= profile_starting_token:
                 torch.ops.my_ops.enable_profile(max_record_num, book_keeping)
 
-            if soph_config.ENABLE_TORCH_PROFILE and it > 0 and i == 1:
+            if prof is None and soph_config.ENABLE_TORCH_PROFILE and it > 0 and i >= profile_starting_token:
                 from torch.profiler import profile, ProfilerActivity
                 activities = [ProfilerActivity.CPU]
                 prof = profile(activities=activities)
