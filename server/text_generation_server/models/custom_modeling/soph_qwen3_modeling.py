@@ -170,6 +170,7 @@ class Qwen3Attention(torch.nn.Module):
         slots,
         input_lengths,
         cache_lengths,
+        prompt_lengths,
         max_s,
         prefill_cache_indices,
         mask,
@@ -200,7 +201,7 @@ class Qwen3Attention(torch.nn.Module):
 
         block_size = kv_cache.value.shape[1]
         torch.ops.my_ops.hybrid_attention(attention_output[1], mode_tensor, query, key, value, kv_cache.key, kv_cache.value,
-                                        cos, sin, input_lengths, cache_lengths, input_lengths+cache_lengths, slots, block_tables, mask,
+                                        cos, sin, input_lengths, cache_lengths, prompt_lengths, slots, block_tables, mask,
                                         block_tables.size(1), max_s, block_size, self.softmax_scale)
         if self.quantized:
             out = self.o_proj(attention_output[1].view(-1, self.num_heads * self.head_size), output=attention_output[2])
@@ -280,6 +281,7 @@ class Qwen3Layer(nn.Module):
         slots,
         input_lengths,
         cache_lengths,
+        prompt_lengths,
         max_s,
         prefill_cache_indices,
         mask,
@@ -301,6 +303,7 @@ class Qwen3Layer(nn.Module):
             slots,
             input_lengths,
             cache_lengths,
+            prompt_lengths,
             max_s,
             prefill_cache_indices,
             mask,
@@ -385,6 +388,9 @@ class Qwen3Model(torch.nn.Module):
         default_device = hidden_states.device
         default_dtype = hidden_states.dtype
         residual = None
+        # calculate prompt length
+        prompt_lengths = input_lengths + cache_lengths
+
         if self.mlp_buffer is None or hidden_states.shape[0] != self.mlp_buffer.shape[0]:
             self.mlp_buffer = torch.empty_like(hidden_states)
         # {MM-QKV output, Attention output, Attention_FC output}
@@ -425,6 +431,7 @@ class Qwen3Model(torch.nn.Module):
                 slots,
                 input_lengths,
                 cache_lengths,
+                prompt_lengths,
                 max_s,
                 prefill_cache_indices,
                 mask,

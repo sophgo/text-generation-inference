@@ -253,6 +253,7 @@ class FlashQwen2moeAttention(torch.nn.Module):
         slots,
         input_lengths,
         cache_lengths,
+        prompt_lengths,
         max_s,
         adapter_data,
         mask,
@@ -279,7 +280,7 @@ class FlashQwen2moeAttention(torch.nn.Module):
         value = kv_view(value)
         block_size = kv_cache.value.shape[1]
         torch.ops.my_ops.hybrid_attention(attn_output[1], mode_tensor, query, key, value, kv_cache.key, kv_cache.value,
-                                        cos, sin, input_lengths, cache_lengths, input_lengths+cache_lengths, slots, block_tables, mask,
+                                        cos, sin, input_lengths, cache_lengths, prompt_lengths, slots, block_tables, mask,
                                         block_tables.size(1), max_s, block_size, self.softmax_scale)
         if self.quantized and cu_seqlen_prefill is not None:
             out = self.o_proj_dequant(attn_output[1].view(-1, self.num_heads * self.head_size))
@@ -458,6 +459,7 @@ class Qwen2moeLayer(nn.Module):
         slots,
         input_lengths,
         cache_lengths,
+        prompt_lengths,
         max_s,
         adapter_data,
         mask,
@@ -483,6 +485,7 @@ class Qwen2moeLayer(nn.Module):
             slots,
             input_lengths,
             cache_lengths,
+            prompt_lengths,
             max_s,
             adapter_data,
             mask,
@@ -597,6 +600,8 @@ class Qwen2moeModel(torch.nn.Module):
         default_device = inputs_embeds.device
         default_dtype = inputs_embeds.dtype
         residual = None
+        # calculate prompt length
+        prompt_lengths = input_lengths + cache_lengths
         # init tensor used in Qwen2moeSparseMoeBlock
         experts_hidden_states = torch.zeros(inputs_embeds.size(0), inputs_embeds.size(1), self.num_experts_per_tok).to(default_dtype).to(default_device)
         expert_output = torch.zeros(inputs_embeds.size(0), inputs_embeds.size(1)).to(default_dtype).to(default_device)
@@ -631,6 +636,7 @@ class Qwen2moeModel(torch.nn.Module):
                 slots,
                 input_lengths,
                 cache_lengths,
+                prompt_lengths,
                 max_s,
                 adapter_data,
                 mask,

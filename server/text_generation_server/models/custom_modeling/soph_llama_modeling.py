@@ -310,6 +310,7 @@ class FlashLlamaAttention(torch.nn.Module):
         slots,
         input_lengths,
         cache_lengths,
+        prompt_lengths,
         max_s,
         adapter_data,
         mask,
@@ -335,7 +336,7 @@ class FlashLlamaAttention(torch.nn.Module):
 
         block_size = kv_cache.value.shape[1]
         torch.ops.my_ops.hybrid_attention(attn_output[1], mode_tensor, query, key, value, kv_cache.key, kv_cache.value,
-                                        cos, sin, input_lengths, cache_lengths, input_lengths+cache_lengths, slots, block_tables, mask,
+                                        cos, sin, input_lengths, cache_lengths, prompt_lengths, slots, block_tables, mask,
                                         block_tables.size(1), max_s, block_size, self.softmax_scale)
         if self.quantized:
             out = self.o_proj(attn_output[1].view(-1, self.num_heads * self.head_size), output=attn_output[2])
@@ -423,6 +424,7 @@ class FlashLlamaLayer(nn.Module):
         slots,
         input_lengths,
         cache_lengths,
+        prompt_lengths,
         max_s,
         adapter_data,
         mask,
@@ -446,6 +448,7 @@ class FlashLlamaLayer(nn.Module):
             slots,
             input_lengths,
             cache_lengths,
+            prompt_lengths,
             max_s,
             adapter_data,
             mask,
@@ -645,6 +648,9 @@ class FlashLlamaModel(torch.nn.Module):
         default_device = inputs_embeds.device
         default_dtype = inputs_embeds.dtype
         residual = None
+        # calculate prompt length
+        prompt_lengths = input_lengths + cache_lengths
+
         if self.mlp_buffer is None or inputs_embeds.shape[0] != self.mlp_buffer.shape[0]:
             self.mlp_buffer = torch.empty_like(inputs_embeds)
             self.attn_buffer = []
@@ -684,6 +690,7 @@ class FlashLlamaModel(torch.nn.Module):
                 slots,
                 input_lengths,
                 cache_lengths,
+                prompt_lengths,
                 max_s,
                 adapter_data,
                 mask,

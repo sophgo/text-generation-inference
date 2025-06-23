@@ -256,6 +256,7 @@ class FlashQwen3moeAttention(torch.nn.Module):
         slots,
         input_lengths,
         cache_lengths,
+        prompt_lengths,
         max_s,
         adapter_data,
         mask,
@@ -289,7 +290,7 @@ class FlashQwen3moeAttention(torch.nn.Module):
 
         block_size = kv_cache.value.shape[1]
         torch.ops.my_ops.hybrid_attention(attn_output[1], mode_tensor, query, key, value, kv_cache.key, kv_cache.value,
-                                        cos, sin, input_lengths, cache_lengths, input_lengths+cache_lengths, slots, block_tables, mask,
+                                        cos, sin, input_lengths, cache_lengths, prompt_lengths, slots, block_tables, mask,
                                         block_tables.size(1), max_s, block_size, self.softmax_scale)
         if self.quantized and cu_seqlen_prefill is not None:
             out = self.o_proj_dequant(attn_output[1].view(-1, self.num_heads * self.head_size))
@@ -497,6 +498,7 @@ class Qwen3moeLayer(nn.Module):
         slots,
         input_lengths,
         cache_lengths,
+        prompt_lengths,
         max_s,
         adapter_data,
         mask,
@@ -522,6 +524,7 @@ class Qwen3moeLayer(nn.Module):
             slots,
             input_lengths,
             cache_lengths,
+            prompt_lengths,
             max_s,
             adapter_data,
             mask,
@@ -606,7 +609,8 @@ class Qwen3moeModel(torch.nn.Module):
         default_device = inputs_embeds.device
         default_dtype = inputs_embeds.dtype
         residual = None
-
+        # calculate prompt length
+        prompt_lengths = input_lengths + cache_lengths
         # init tensor used in attention
         attn_buffer = []
         attn_buffer.append(inputs_embeds.new_empty(inputs_embeds.shape[0], (self.num_heads + 2 * self.num_key_value_heads) * self.head_size))
@@ -645,6 +649,7 @@ class Qwen3moeModel(torch.nn.Module):
                 slots,
                 input_lengths,
                 cache_lengths,
+                prompt_lengths,
                 max_s,
                 adapter_data,
                 mask,
