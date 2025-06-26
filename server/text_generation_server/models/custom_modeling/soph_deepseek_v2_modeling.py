@@ -210,7 +210,7 @@ class SophLlamaRMSNorm(nn.Module):
             self.variance_epsilon,
         )
         return residual
-    
+
 
 class DeepseekV2Attention(torch.nn.Module):
     def __init__(
@@ -272,7 +272,7 @@ class DeepseekV2Attention(torch.nn.Module):
             self.q_a_layernorm = SophLlamaRMSNorm(
             prefix=f"{prefix}.q_a_layernorm", weights=weights, eps=config.rms_norm_eps
             )
-        
+
             self.q_b_proj = TensorParallelColumnLinear.load(
                 config,
                 prefix=f"{prefix}.q_b_proj",
@@ -359,7 +359,7 @@ class DeepseekV2Attention(torch.nn.Module):
         )
 
         query_pe, key_pe = apply_rotary_pos_emb(query_pe, key_pe, cos, sin)
-        
+
         query[..., self.qk_nope_head_dim :] = query_pe
         key = torch.empty_like(query)
         key[..., : self.qk_nope_head_dim] = key_nope
@@ -376,7 +376,7 @@ class DeepseekV2Attention(torch.nn.Module):
                                         cos, sin, input_lengths, cache_lengths, prompt_lengths, slots, block_tables, mask,
                                         block_tables.size(1), max_s, block_size, self.softmax_scale)
         if self.quantized:
-            out = self.o_proj(attention_output[1][..., : self.value_head_size].contiguous().view(-1, self.num_heads * self.value_head_size), 
+            out = self.o_proj(attention_output[1][..., : self.value_head_size].contiguous().view(-1, self.num_heads * self.value_head_size),
                               output=attention_output[2])
         else: #normal
             out = self.o_proj(attention_output[1][..., : self.value_head_size].contiguous().view(-1, self.num_heads * self.value_head_size))
@@ -417,7 +417,7 @@ class DeepseekV2MLP(nn.Module):
                                                     self.bits,
                                                     output)
         else:
-            torch.ops.my_ops.llama_mlp_forward(x, self.up_weight, self.gate_weight, self.down_weight, None, None, None, None, None, None, output, False)
+            torch.ops.my_ops.llama_mlp_forward(x, self.up_weight, self.gate_weight, self.down_weight, None, None, None, None, None, output, False)
         if self.process_group.size() > 1:
             torch.distributed.all_reduce(output, group=self.process_group)
         return output
@@ -443,8 +443,8 @@ class DeepseekV2MoE(nn.Module):
         # routed experts
         self.experts = nn.ModuleList([
             DeepseekV2MLP(
-                prefix=f"{prefix}.experts.{idx}", 
-                config=config, 
+                prefix=f"{prefix}.experts.{idx}",
+                config=config,
                 weights=weights,
             )
             for idx in range(self.n_routed_experts)
@@ -618,7 +618,7 @@ class SophTensorEmbedding(nn.Module):
         out = torch.nn.functional.embedding(input, self.weight)
 
         return out
-    
+
 
 class DeepseekV2Model(torch.nn.Module):
     def __init__(self, prefix: str, config, weights: Weights):
@@ -640,7 +640,7 @@ class DeepseekV2Model(torch.nn.Module):
                 #for layer_id in range(2)
             ]
         )
-        
+
         self.norm_soph = SophLlamaRMSNorm(prefix=f"{prefix}.norm", weights=weights, eps=config.rms_norm_eps)
 
         self.head_size = self.layers[0].self_attn.head_size

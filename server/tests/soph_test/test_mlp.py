@@ -43,7 +43,7 @@ def func(hidden, w_up, w_gate, w_down):
 
 def func_soph(hidden, w_up, w_gate, w_down):
     output = torch.empty_like(hidden)
-    torch.ops.my_ops.llama_mlp_forward(hidden, w_up, w_gate, w_down, None, None, None, None, None, None, output, False)
+    torch.ops.my_ops.llama_mlp_forward(hidden, w_up, w_gate, w_down, None, None, None, None, None, output, False)
     return output
 
 def parallel_func(hidden, w_up, w_gate, w_down):

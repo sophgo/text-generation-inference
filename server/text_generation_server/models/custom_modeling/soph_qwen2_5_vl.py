@@ -550,7 +550,7 @@ class Qwen2_5VLVisionMLP(nn.Module):
             self.down_weight_bias = weights.get_tensor(f"{prefix}.down_proj.bias")
 
     def forward(self, hidden_states: torch.Tensor, mlp_buffer: torch.Tensor) -> torch.Tensor:
-        torch.ops.my_ops.llama_mlp_forward(hidden_states, self.up_weight, self.gate_weight, self.down_weight, self.up_weight_bias, self.gate_weight_bias, self.down_weight_bias, None, None, None, mlp_buffer, False)
+        torch.ops.my_ops.llama_mlp_forward(hidden_states, self.up_weight, self.gate_weight, self.down_weight, self.up_weight_bias, self.gate_weight_bias, self.down_weight_bias, None, None, mlp_buffer, False)
         if self.process_group.size() > 1:
             torch.distributed.all_reduce(mlp_buffer, group=self.process_group)
         return mlp_buffer
@@ -1027,7 +1027,7 @@ class Qwen2_5VLForConditionalGeneration(nn.Module):
 
         input_lengths = seqlen.input_lengths if isinstance(seqlen, Seqlen) else seqlen
         cache_lengths = seqlen.cache_lengths if isinstance(seqlen, Seqlen) else seqlen
-        
+
         hidden_states = self.text_model(
             input_ids=input_ids,
             inputs_embeds=inputs_embeds,

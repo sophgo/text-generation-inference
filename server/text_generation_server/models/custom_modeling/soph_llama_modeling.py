@@ -383,7 +383,7 @@ class SophLlamaMLP(nn.Module):
                                                     self.bits,
                                                     output)
         else:
-            torch.ops.my_ops.llama_mlp_forward(x, self.up_weight, self.gate_weight, self.down_weight, None, None, None, None, None, None, output, False)
+            torch.ops.my_ops.llama_mlp_forward(x, self.up_weight, self.gate_weight, self.down_weight,  None, None, None, None, None, output, False)
         if self.process_group.size() > 1:
             torch.distributed.all_reduce(output, group=self.process_group)
         return output
@@ -509,7 +509,7 @@ class SophTensorEmbedding(nn.Module):
     def __init__(self, prefix: str, weights):
         super().__init__()
         self.weight = weights.get_tensor(f"{prefix}.weight")
-    
+
     # def embedding_kernel(self, input, weight):
     #     module = ppl.pl_extension.load("embedding_kernel", ["embedding.pl", "embedding_tiling.cpp"] )
     #     in_shape = input.shape

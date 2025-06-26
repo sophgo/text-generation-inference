@@ -235,7 +235,7 @@ class SophQwen2MLP(nn.Module):
                                                     self.bits,
                                                     output)
         else:
-            torch.ops.my_ops.llama_mlp_forward(x, self.up_weight, self.gate_weight, self.down_weight, None, None, None, None, None, None, output, False)
+            torch.ops.my_ops.llama_mlp_forward(x, self.up_weight, self.gate_weight, self.down_weight,  None, None, None, None, None, output, False)
         if self.process_group.size() > 1:
             torch.distributed.all_reduce(output, group=self.process_group)
         return output
@@ -401,7 +401,7 @@ class Qwen2Model(torch.nn.Module):
         )
         cos = cos.repeat(1, 1, 2).to(default_device)
         sin = sin.repeat(1, 1, 2).to(default_device)
- 
+
         # mask
         mask = None     # do not generate mask, cause llama_attention generate mask in kernel
         # if cu_seqlen_prefill is not None:
@@ -429,7 +429,7 @@ class Qwen2Model(torch.nn.Module):
                 rms_buffer,
                 mode_tensor,
             )
- 
+
         self.norm_soph(rms_buffer, hidden_states, residual)
 
         return rms_buffer
