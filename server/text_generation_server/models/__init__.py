@@ -482,6 +482,8 @@ def get_model(
     config_dict, _ = PretrainedConfig.get_config_dict(
         model_id, revision=revision, trust_remote_code=trust_remote_code
     )
+    if dtype is None and SYSTEM == 'sophtpu':
+        dtype = config_dict.get("torch_dtype", None)
     model_type = config_dict.get("model_type", None)
 
     quantization_config = config_dict.get("quantization_config", None)

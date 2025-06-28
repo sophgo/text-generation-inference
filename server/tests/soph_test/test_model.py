@@ -315,7 +315,6 @@ def test_whole_model(
         generated_text = {}
         time_list = []
         generated_tokens_len = [0 for _ in range(batch)]
-        any_finished = False
         for i in range(max_new_tokens):
             if repeat_i > 0 and ENABLE_PROFILE and i >= profile_starting_token:
                 torch.ops.my_ops.enable_profile(int(1e6), BOOK_KEEPING)
@@ -340,11 +339,9 @@ def test_whole_model(
                 else:
                     generated_text[generation.request_id] += generation.tokens.texts[0]
                 generated_tokens_len[generation.request_id] += 1
-                if generation.generated_text:
-                    any_finished = True
             # logger.info(f"rank: {RANK}, Token {i} {[g.tokens.texts[0] for g in generations]}")
             logger.info(f"Token {i} {[g.tokens.texts[0] for g in generations]}")
-            if any_finished:
+            if not next_batch:
                 break
 
         logger.info(f'Real input text: {input_text}')
