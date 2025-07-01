@@ -643,10 +643,6 @@ class DeepseekV3MoE(nn.Module):
         if shared_output is not None:
             out += shared_output
 
-        # Reduce sum
-        if self.process_group.size() > 1:
-            torch.distributed.all_reduce(out, group=self.process_group)
-
         return out
 
 class DeepseekV3Layer(nn.Module):
@@ -682,6 +678,8 @@ class DeepseekV3Layer(nn.Module):
             weights=weights,
             eps=config.rms_norm_eps,
         )
+
+        self.process_group = weights.process_group
 
     def forward(
         self,
@@ -736,6 +734,10 @@ class DeepseekV3Layer(nn.Module):
             default_device,
             default_dtype)
         #t.end()
+
+        # Reduce sum
+        if self.process_group.size() > 1:
+            torch.distributed.all_reduce(mlp_output, group=self.process_group)
 
         return mlp_output, attn_res
 
