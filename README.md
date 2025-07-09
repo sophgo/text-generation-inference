@@ -494,11 +494,10 @@ bash emulate_1_user_prefix.sh
 首先进入docker并使用以下命令启动推理服务（以Qwen2-7B模型为例），开启Prefill-Chunking功能，并设置多个请求总共可以处理的最大的prefill token数量：
 
 ```shell
-PREFILL_CHUNKING=1 text-generation-launcher --model-id /data/Qwen2-7B-Instruct --hostname 127.0.0.1 -p 8020 --max-batch-prefill-tokens 500
+PREFILL_CHUNKING=1 text-generation-launcher --model-id /data/Qwen2-7B-Instruct --hostname 127.0.0.1 -p 8020 --max-batch-prefill-tokens 100
 ```
 
 功能验证：若终端输出```Using prefill chunking = True```，表明功能已启用。
-注意：当前仅支持单次切块，对prefill做多次切块的情况尚未支持。
 
 2. 运行测试脚本
 
@@ -508,7 +507,8 @@ PREFILL_CHUNKING=1 text-generation-launcher --model-id /data/Qwen2-7B-Instruct -
 cd /workspace/text-generation-inference/evaluation/test_prefill_chunking/
 bash emulate_4_users_prefill_chunking.sh
 ```
-这里设计了5个测试问题，每个问题的token数量约为600。将max-batch-prefill-tokens参数设置为500可以实现对prefill做单次切块。
+这里设计了5个测试问题，每个问题的token数量约为600。
+这里将max-batch-prefill-tokens参数设置为100实现对prefill做多次切块，该参数设置得越小，切块数量越多，每块的prefill token数量越少。
 运行测试脚本，会同时将这5个问题发送到推理服务中，以模拟多轮对话场景。测试完成后，脚本所在目录将生成日志文件run_*_prefill.log。
 通过检查日志中的输出结果可以验证功能的正确性：若输出内容通顺、连贯且合理，则证明prefill-chunking功能正常。
 
