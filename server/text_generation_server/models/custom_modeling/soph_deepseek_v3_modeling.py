@@ -329,6 +329,7 @@ class DeepseekV3Attention(torch.nn.Module):
         block_tables: torch.Tensor,
         slots: torch.Tensor,
         input_lengths,
+        cache_lengths,
         max_s: int,
         mask,
         attention_output,
@@ -422,7 +423,9 @@ class DeepseekV3Attention(torch.nn.Module):
                 slots if cu_seqlen_prefill is None else block_tables,
                 mask,
                 input_lengths,
+                cache_lengths,
                 self.num_heads,
+                1,
                 self.q_lora_rank,
                 self.kv_lora_rank,
                 self.qk_nope_head_dim,
@@ -696,6 +699,7 @@ class DeepseekV3Layer(nn.Module):
         block_tables: torch.Tensor,
         slots: torch.Tensor,
         input_lengths,
+        cache_lengths,
         max_s: int,
         mask,
         attn_buffer,
@@ -719,6 +723,7 @@ class DeepseekV3Layer(nn.Module):
             block_tables,
             slots,
             input_lengths,
+            cache_lengths,
             max_s,
             mask,
             attn_buffer
@@ -807,6 +812,7 @@ class DeepseekV3Model(torch.nn.Module):
         block_tables: torch.Tensor,
         slots: torch.Tensor,
         input_lengths: torch.Tensor,
+        cache_lengths: torch.Tensor,
         max_s: int,
     ) -> torch.Tensor:
         hidden_states = self.embed_tokens(input_ids)
@@ -863,6 +869,7 @@ class DeepseekV3Model(torch.nn.Module):
                 block_tables,
                 slots,
                 input_lengths,
+                cache_lengths,
                 max_s,
                 mask,
                 attn_buffer,
@@ -920,6 +927,7 @@ class FlashDeepseekV3ForCausalLM(torch.nn.Module):
             block_tables,
             slots,
             input_lengths,
+            cache_lengths,
             max_s,
         )
         if lm_head_indices is not None:
