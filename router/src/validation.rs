@@ -22,7 +22,15 @@ use tracing::warn;
 use tracing::{instrument, Span};
 use {once_cell::sync::Lazy, regex::Regex};
 
-static DEFAULT_GENERATION_LENGTH: u32 = 1024;
+use std::env;
+
+// static DEFAULT_GENERATION_LENGTH: u32 = 1024;
+pub static DEFAULT_GENERATION_LENGTH: Lazy<u32> = Lazy::new(|| {
+    env::var("DEFAULT_GENERATION_LENGTH")
+        .ok()
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(1024)
+});
 
 /// Validation
 #[derive(Debug, Clone)]
@@ -153,7 +161,7 @@ impl Validation {
             // from taking up all the slots in a handful of queries that consume little
             // amount of tokens. (You can have 10 token long query that creates a handful of token
             // but the requested amount to be 120k.
-            let chunk_size = min(max_new_tokens, DEFAULT_GENERATION_LENGTH);
+            let chunk_size = min(max_new_tokens, *DEFAULT_GENERATION_LENGTH);
             (chunk_size, max_new_tokens)
         } else {
             // Use the maximum possible number of tokens as default
@@ -161,7 +169,7 @@ impl Validation {
             // `DEFAULT_GENERATION_LENGTH` tokens.
             let max_new_tokens = self.max_total_tokens.saturating_sub(input_length) as u32;
             (
-                min(max_new_tokens, DEFAULT_GENERATION_LENGTH),
+                min(max_new_tokens, *DEFAULT_GENERATION_LENGTH),
                 max_new_tokens,
             )
         };

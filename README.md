@@ -156,6 +156,8 @@ docker run --privileged -td --restart always \
 4. SOC模式时，不要设置`SHARD_NUM`和`CHIP_MAP`
 3. RISC-V平台下，需要指定image为soph_tgi_riscv:3.1.0
 
+`DEFAULT_GENERATION_LENGTH` 环境变量说明：该环境变量控制 output tokens 被切分的大小，默认值1024。通过API请求测试性能时建议将该值设置为>=max-new-tokens。
+
 
 docker容器创建后将自动启动TGI服务，在服务启动成功后可向服务器发送POST请求
 
