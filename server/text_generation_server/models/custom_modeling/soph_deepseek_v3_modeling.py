@@ -330,6 +330,7 @@ class DeepseekV3Attention(torch.nn.Module):
         slots: torch.Tensor,
         input_lengths,
         cache_lengths,
+        kvu,
         max_s: int,
         mask,
         attention_output,
@@ -392,6 +393,7 @@ class DeepseekV3Attention(torch.nn.Module):
                 sin,
                 self.q_b_weight.weight_scale,
                 self.kv_b_weight.weight_scale,
+                kvu,
                 mask,
                 input_lengths,
                 self.num_heads,
@@ -421,6 +423,7 @@ class DeepseekV3Attention(torch.nn.Module):
                 self.kv_b_weight.weight_scale,
                 block_tables,
                 slots if cu_seqlen_prefill is None else block_tables,
+                kvu,
                 mask,
                 input_lengths,
                 cache_lengths,
@@ -700,6 +703,7 @@ class DeepseekV3Layer(nn.Module):
         slots: torch.Tensor,
         input_lengths,
         cache_lengths,
+        kvu,
         max_s: int,
         mask,
         attn_buffer,
@@ -724,6 +728,7 @@ class DeepseekV3Layer(nn.Module):
             slots,
             input_lengths,
             cache_lengths,
+            kvu,
             max_s,
             mask,
             attn_buffer
@@ -852,6 +857,12 @@ class DeepseekV3Model(torch.nn.Module):
         cos = cos.repeat(1, 1, 2).to(default_device)
         sin = sin.repeat(1, 1, 2).to(default_device)
 
+        # kvu cache
+        # TODO: 支持kvcache输入时，max_s需更改
+        kvu = None
+        if cu_seqlen_prefill is not None:
+            kvu = torch.empty((max_s, self.num_heads, self.qk_nope_head_dim + self.value_head_size), dtype=default_dtype).to(default_device)
+
          # mask
         mask = None
         if cu_seqlen_prefill is not None:
@@ -870,6 +881,7 @@ class DeepseekV3Model(torch.nn.Module):
                 slots,
                 input_lengths,
                 cache_lengths,
+                kvu,
                 max_s,
                 mask,
                 attn_buffer,
