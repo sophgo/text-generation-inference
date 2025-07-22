@@ -379,7 +379,7 @@ class VlmCausalLM(FlashCausalLM):
         if torch.cuda.is_available():
             device = torch.device(f"cuda:{rank}")
         elif SYSTEM == "sophtpu":
-            device = torch.device(f"tpu:{device_map[rank]}")
+            device = torch.device(f"tpu:{rank}")
         elif SYSTEM == "ipex":
             if hasattr(torch, "xpu") and torch.xpu.is_available():
                 device = torch.device(f"xpu:{rank}")
