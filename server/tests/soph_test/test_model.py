@@ -180,7 +180,7 @@ def gen_test_batch(
                     "What is Deep Learning?",
                 ] * batch_size
         else:
-            prompt_pth = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'dataset', "wikipedia/llm_introduction.txt")
+            prompt_pth = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'dataset', "wikipedia/llm_survey.txt")
             with open(prompt_pth, 'r', encoding='utf-8') as f:
                 questions = [f.read()] * batch_size
 
@@ -311,7 +311,7 @@ def test_whole_model(
         cache_manager, next_batch = init_cache_and_batch(model, model_type, batch, input_length, max_new_tokens, chat_mode)
         input_text = {i: model.tokenizer.decode(tokens) for i, tokens in enumerate(next_batch.all_input_ids)}
         input_tokens_len = [len(b) for b in next_batch.all_input_ids]
-
+        
         generated_text = {}
         time_list = []
         generated_tokens_len = [0 for _ in range(batch)]
