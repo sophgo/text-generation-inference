@@ -74,10 +74,11 @@ itertools = "0.13"
 rustc-hash = "2"
 
 [features]
-default = ["ngrok"]
+default = []
 ngrok = ["text-generation-router/ngrok"]
 google = ["text-generation-router/google"]
 kserve = ["text-generation-router/kserve"]
+riscv = ["text-generation-router/riscv"]
 
 [[bench]]
 name = "prefix_cache"

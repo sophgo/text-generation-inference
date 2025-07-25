@@ -1,0 +1,11 @@
+--find-links https://download.pytorch.org/whl/torch_stable.html
+
+compressed-tensors>=0.9.0
+peft==0.15.1
+transformers==4.51.2
+outlines==0.2.3
+setuptools
+
+# torch==2.1.1+cpu
+numpy<2
+pandas==2.2.3

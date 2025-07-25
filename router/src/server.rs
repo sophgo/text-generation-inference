@@ -2272,7 +2272,13 @@ async fn start(
 
             // Run server
         }
-        #[cfg(not(feature = "ngrok"))]
+        // 或替换为 riscv 的逻辑：
+        #[cfg(feature = "riscv")]
+        {
+            // riscv 模式的启动代码
+            println!("Running in RISC-V mode");
+        }
+        #[cfg(not(any(feature = "ngrok", feature = "riscv")))]
         {
             let _ngrok_authtoken = ngrok_authtoken;
             let _ngrok_domain = ngrok_domain;

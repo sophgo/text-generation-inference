@@ -8,6 +8,8 @@ authors.workspace = true
 homepage.workspace = true
 
 [dependencies]
+ring = { version = "0.17.8", optional = true }
+# ring = "0.17.8"
 anyhow = "1"
 async-trait = "0.1.74"
 async-stream = "0.3.5"
@@ -44,7 +46,9 @@ tracing-opentelemetry = "0.21.0"
 tracing-subscriber = { version = "0.3.18", features = ["json", "env-filter"] }
 utoipa = { version = "4.2.0", features = ["axum_extras"] }
 utoipa-swagger-ui = { version = "6.0.0", features = ["axum"] }
-ngrok = { version = "0.13.1", features = ["axum"], optional = true }
+ngrok_x86 = { package = "ngrok", version = "0.13.1", features = ["axum"], optional = true }
+ngrok_riscv = { package = "ngrok", git= 'https://gitee.com/wzzc-dev/ngrok-rust.git', branch='riscv', features = ["axum"], optional = true }
+
 init-tracing-opentelemetry = { version = "0.14.1", features = [
   "opentelemetry-otlp",
 ] }
@@ -66,12 +70,16 @@ ureq = "=2.9"
 pyo3 = { workspace = true }
 chrono = "0.4.39"
 
+[patch.crates-io]
+ring = { version = "0.17.8", optional = true }
+# ring = "0.17.8"
 
 [build-dependencies]
 vergen = { version = "8.2.5", features = ["build", "git", "gitcl"] }
 
 [features]
-default = ["ngrok"]
-ngrok = ["dep:ngrok"]
+default = []
+ngrok = ["dep:ngrok_x86"]
 google = []
 kserve = []
+riscv = ["ring", "dep:ngrok_riscv"]

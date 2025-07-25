@@ -27,7 +27,7 @@ RUN PROTOC_ZIP=protoc-21.12-linux-x86_64.zip && \
     rm -f $PROTOC_ZIP
 
 COPY --from=planner /usr/src/recipe.json recipe.json
-RUN cargo chef cook --profile release-opt --recipe-path recipe.json
+RUN cargo chef cook --profile release-opt --recipe-path recipe.json --features "text-generation-router-v2/ngrok text-generation-router-v3/ngrok text-generation-router/ngrok"
 
 ARG GIT_SHA
 ARG DOCKER_LABEL
@@ -40,7 +40,7 @@ COPY benchmark benchmark
 COPY router router
 COPY backends backends
 COPY launcher launcher
-RUN cargo build --profile release-opt --frozen
+RUN cargo build --profile release-opt --features "text-generation-router-v2/ngrok text-generation-router-v3/ngrok text-generation-router/ngrok"
 
 
 # soph run
