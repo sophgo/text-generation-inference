@@ -91,6 +91,9 @@ if __name__=="__main__":
 
     with Pool(processes=64) as pool:
         results = pool.starmap(compare_sha256, path_shas.items())
+    
+    for res in results:
+        print(res)
 
     print('Check done..')
 
