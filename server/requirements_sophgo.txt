@@ -9,3 +9,5 @@ setuptools
 torch==2.1.1+cpu
 numpy<2
 pandas==2.2.3
+
+protobuf==5.29.0
