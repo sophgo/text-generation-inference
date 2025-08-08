@@ -11,7 +11,9 @@ RUN apt-get update && \
     build-essential \
     pkg-config \
     libssl-dev \
-    python3-dev \
+    python3.11 \
+    python3.11-dev \
+    python3.11-venv \
     protobuf-compiler \
     g++ \
     make \
@@ -21,7 +23,9 @@ RUN apt-get update && \
     clang \
     ca-certificates \
     git \
-    gcc-riscv64-linux-gnu
+    gcc-riscv64-linux-gnu && \
+    update-alternatives --install /usr/bin/python3 python3 /usr/bin/python3.11 10 && \
+    update-alternatives --set python3 /usr/bin/python3.11
     # patchelf  # 添加 patchelf 用于修复二进制文件
 
 # 安装 Rust
@@ -116,14 +120,9 @@ RUN uv python install ${PYTHON_VERSION}
 RUN uv pip install pip setuptools packaging
 ENV VIRTUAL_ENV=/usr/src/.venv/
 
-FROM ubuntu:22.04 AS base
+FROM ubuntu:24.04 AS base
 
 # Text Generation Inference base env
-ENV HF_HOME=/data \
-    HF_HUB_ENABLE_HF_TRANSFER=1 \
-    PORT=80 \
-    PYTHONPATH=/usr/src/server/
-
 WORKDIR /usr/src
 
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
@@ -159,8 +158,7 @@ RUN apt-get update && apt-get install -y \
         automake \
         libtool \
         patchelf \
-        python${PYTHON_VERSION}-dev \
-        python3.10-dev \
+#        python${PYTHON_VERSION}-dev \
         libjpeg-dev \
         libpng-dev \
         zlib1g-dev \
@@ -173,40 +171,39 @@ RUN apt-get update && apt-get install -y \
         llvm-15 \
         llvm-15-dev \
         clang-15 \
-        python${PYTHON_VERSION} \
+#        python${PYTHON_VERSION} \
         && rm -rf /var/lib/apt/lists/*
 
 # Install server
 COPY proto proto
 COPY server server
 COPY server/Makefile server/Makefile
-ENV HF_KERNELS_CACHE=/kernels
-ENV LLVM_CONFIG=/usr/bin/llvm-config-15
+#ENV HF_KERNELS_CACHE=/kernels
+#ENV LLVM_CONFIG=/usr/bin/llvm-config-15
 
-RUN cd server && uv pip install -r requirements_gen.txt --no-cache-dir
-ENV GRPC_PYTHON_CFLAGS="-I/usr/include/riscv64-linux-gnu -latomic"
-ENV LDFLAGS="-L/usr/lib/riscv64-linux-gnu -latomic"
-ENV CFLAGS="-I/usr/include/riscv64-linux-gnu"
-ENV GRPC_PYTHON_LDFLAGS="-latomic"
-RUN pip  uninstall -y grpcio grpcio-tools protobuf
-RUN uv pip install --no-binary grpcio grpcio-tools protobuf==5.29.3 --no-cache-dir
+#RUN cd server && uv pip install -r requirements_gen.txt --no-cache-dir
+#ENV GRPC_PYTHON_CFLAGS="-I/usr/include/riscv64-linux-gnu -latomic"
+#ENV LDFLAGS="-L/usr/lib/riscv64-linux-gnu -latomic"
+#ENV CFLAGS="-I/usr/include/riscv64-linux-gnu"
+#ENV GRPC_PYTHON_LDFLAGS="-latomic"
+#RUN pip  uninstall -y grpcio grpcio-tools protobuf
+#RUN uv pip install --no-binary grpcio grpcio-tools protobuf==5.29.3 --no-cache-dir
 
-RUN cd server && make gen-server-raw
+#RUN cd server && make gen-server-raw
+
+ENV HF_HOME=/data \
+    HF_HUB_ENABLE_HF_TRANSFER=1 \
+    PORT=80 \
+    PYTHONPATH=/usr/src/server/
 
 # Model related
 ENV ATTENTION=paged \
     PREFIX_CACHING=0
 
-WORKDIR /usr/src
+#WORKDIR /usr/src
 
-COPY proto proto
-COPY server server
-
-ARG PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
-# Install text-generation-server & depends
-RUN cd server \
-    && uv pip install --no-deps -r requirements_sophgo_riscv.txt --no-cache-dir --index-url ${PIP_INDEX_URL} \
-    && uv pip install -e . --no-cache-dir --index-url ${PIP_INDEX_URL}
+#COPY proto proto
+#COPY server server
 
 # Copy TGI bins
 COPY --from=builder /usr/src/target/release-opt/text-generation-* /usr/local/bin/
@@ -221,7 +218,18 @@ RUN cd third-party \
  && rm -rf *
 ENV LD_LIBRARY_PATH=/usr/src/.venv/lib/python3.11/site-packages/torch/lib 
 
-RUN uv pip install pydantic cloudpickle diskcache numba outlines_core==0.1.26 outlines==0.2.3 accelerate==1.3.0 --no-cache-dir
+ARG PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
+# Install text-generation-server & depends
+RUN cd server \
+    && uv pip install -r requirements_sophgo_riscv.txt --no-cache-dir --index-url ${PIP_INDEX_URL} \
+    && uv pip install -e . --no-cache-dir --index-url ${PIP_INDEX_URL}
+
+#RUN uv pip install pydantic cloudpickle diskcache numba outlines_core==0.1.26 outlines==0.2.3 accelerate==1.3.0 --no-cache-dir
+
+COPY --from=builder /lib/riscv64-linux-gnu/libpython3.11.so.1.0 /lib/riscv64-linux-gnu/
+COPY --from=builder /usr/lib/python3.11 /usr/lib/python3.11
+
+ENV PYTHONPATH=${PYTHONPATH}:${VIRTUAL_ENV}/lib/python3.11/site-packages/
 
 RUN chmod +x server/soph_entrypoint.sh
 ENTRYPOINT ["./server/soph_entrypoint.sh"]
