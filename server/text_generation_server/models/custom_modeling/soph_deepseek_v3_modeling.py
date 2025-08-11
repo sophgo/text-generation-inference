@@ -865,8 +865,9 @@ class DeepseekV3Model(torch.nn.Module):
 
          # mask
         mask = None
-        if cu_seqlen_prefill is not None:
-            mask = torch.triu(torch.full((max_s, max_s), -65504.0, dtype=default_dtype), diagonal=1).to(default_device)
+        # TPU auto generate mask
+        # if cu_seqlen_prefill is not None:
+        #     mask = torch.triu(torch.full((max_s, max_s), -65504.0, dtype=default_dtype), diagonal=1).to(default_device)
 
         residual = None
         for i, layer in enumerate(self.layers):
