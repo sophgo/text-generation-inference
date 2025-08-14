@@ -858,10 +858,10 @@ class DeepseekV3Model(torch.nn.Module):
         sin = sin.repeat(1, 1, 2).to(default_device)
 
         # kvu cache
-        # TODO: 支持kvcache输入时，max_s需更改
         kvu = None
         if cu_seqlen_prefill is not None:
-            kvu = torch.empty((max_s, self.num_heads, self.qk_nope_head_dim + self.value_head_size), dtype=default_dtype).to(default_device)
+            max_cache_len = int(cache_lengths.amax().item())
+            kvu = torch.empty((max_s + max_cache_len, self.num_heads, self.qk_nope_head_dim + self.value_head_size), dtype=default_dtype).to(default_device)
 
          # mask
         mask = None
@@ -930,7 +930,6 @@ class FlashDeepseekV3ForCausalLM(torch.nn.Module):
             input_ids = input_ids.to(torch.int32)
         input_lengths = seqlen.input_lengths if isinstance(seqlen, Seqlen) else seqlen
         cache_lengths = seqlen.cache_lengths if isinstance(seqlen, Seqlen) else seqlen
-        input_lengths = input_lengths + cache_lengths
 
         hidden_states = self.model(
             input_ids,
