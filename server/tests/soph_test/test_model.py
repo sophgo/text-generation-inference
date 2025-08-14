@@ -20,6 +20,10 @@ from text_generation_server.models.globals import set_adapter_to_index, BLOCK_SI
 import soph_config
 from loguru import logger
 from datetime import datetime
+from torch_tpu.utils.collect_env import get_pretty_env_info, pretty_version_info, collect_cpu_performance
+from torch_tpu.tpu.versions import versions
+import traceback
+
 RANK = int(os.environ.get("LOCAL_RANK", "0"))
 WORLD_SIZE = int(os.getenv('WORLD_SIZE', '1'))
 MAX_IMG_TOKEN = soph_config.MAX_IMG_TOKEN
@@ -314,6 +318,7 @@ def test_whole_model(
         
         generated_text = {}
         time_list = []
+        generated_ids = {}
         generated_tokens_len = [0 for _ in range(batch)]
         for i in range(max_new_tokens):
             if repeat_i > 0 and ENABLE_PROFILE and i >= profile_starting_token:
@@ -338,6 +343,7 @@ def test_whole_model(
                     generated_text[generation.request_id] = generation.tokens.texts[0]
                 else:
                     generated_text[generation.request_id] += generation.tokens.texts[0]
+                generated_ids.setdefault(generation.request_id, []).extend(generation.tokens.token_ids)
                 generated_tokens_len[generation.request_id] += 1
             # logger.info(f"rank: {RANK}, Token {i} {[g.tokens.texts[0] for g in generations]}")
             logger.info(f"Token {i} {[g.tokens.texts[0] for g in generations]}")
@@ -382,11 +388,42 @@ def test_whole_model(
                     print(f'### Quality Check for Batch {i}: \n{res}')
         print(f'==================================================================')
 
-    return input_text, generated_text, input_tokens_len, generated_tokens_len, FTL_ms, TPS, quality_results
+    return input_text, generated_text, input_tokens_len, generated_tokens_len, FTL_ms, TPS, quality_results, generated_ids
+
+
+def collect_meta(args):
+    """
+    收集环境信息，包括CPU性能、TPU版本、torch版本和系统环境
+    Collect environment information including CPU performance, TPU versions, torch version and system environment
+    """
+    from uuid import uuid4
+    try:
+        torch_version_info = pretty_version_info()
+    except Exception as e:
+        logger.error(f"Failed to collect torch version info: {e}")
+        torch_version_info = traceback.format_exc()
+
+    return {
+        "uuid": str(uuid4()),
+        "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "cpu": collect_cpu_performance(),
+        "tpu": versions(),
+        "torch": torch_version_info,
+        "sys_env": dict(os.environ),
+        "tgi": {
+            "exec_file": os.path.abspath(__file__),
+        },
+    }
 
 
 if __name__ == "__main__":
     args = parse_args()
+    meta = collect_meta(args)
+    if args.save_json == 'auto':
+        abs_dir = os.path.join('/record/tgi_results', datetime.now().strftime("%Y-%m-%d-%H-%M-%S"))
+        os.makedirs(abs_dir, exist_ok=True)
+        assert os.access(abs_dir, os.W_OK), f"Permission denied: {abs_dir}"
+
     logger.warning(f"ARGS: {args}")
     (
         input_text,
@@ -396,6 +433,7 @@ if __name__ == "__main__":
         FTL_ms,
         TPS,
         quality_results,
+        generated_ids,
     ) = test_whole_model(
         model_id=args.model_id,
         dtype=args.dtype,
@@ -405,24 +443,68 @@ if __name__ == "__main__":
         chat_mode=args.mode == "chat",
         quality_check=args.quality_check,
     )
-    if args.save_json and RANK == 0:
+    # 保存JSON结果 - Save JSON results
+    if args.save_json:
+        # 确保目录存在 - Ensure directory exists
+
         import json
-        with open(args.save_json, "w", encoding="utf-8") as f:
-            json.dump(
-                {
+        if args.save_json == 'auto':
+            # 构建保存的数据结构 - Build data structure to save
+            file_name = f"{args.model_id}_{args.dtype}_{args.batch}_{args.input_length}_{args.max_new_tokens}_{args.mode}_{RANK}.json"
+            abs_dir = os.path.join('/record/tgi_results', datetime.now().strftime("%Y-%m-%d-%H-%M-%S"))
+            os.makedirs(abs_dir, exist_ok=True)
+            json_data = {
+                "schema_version": "v2",
+                "benchmark": {
+                    "model_id": args.model_id,
+                    "dtype": args.dtype,
+                    "batch_size": args.batch,
+                    "input_length": args.input_length,
+                    "max_new_tokens": args.max_new_tokens,
+                    "mode": args.mode,
+                    "world_size": WORLD_SIZE,
+                },
+                "meta": meta,
+                "performance": {
                     "FTL_ms": FTL_ms,
                     "TPS": TPS,
+                },
+                "quality": quality_results,
+                "data": {
                     "text_input": input_text,
                     "text_generated": generated_text,
                     "real_input_len": real_input_len,
                     "real_output_len": real_output_len,
-                    "quality": quality_results,
-                },
+                    "text_generated_ids": generated_ids,
+                }
+            }
+        else:
+            file_name = os.path.basename(args.save_json)
+            abs_dir = os.path.dirname(os.path.abspath(args.save_json))
+            os.makedirs(abs_dir, exist_ok=True)
+
+            json_data = {
+                "FTL_ms": FTL_ms,
+                "TPS": TPS,
+                "text_input": input_text,
+                "text_generated": generated_text,
+                "real_input_len": real_input_len,
+                "real_output_len": real_output_len,
+                "text_generated_ids": generated_ids,
+                "quality": quality_results,
+                "meta": meta,
+            }
+
+        # 保存到文件，添加rank后缀 - Save to file with rank suffix
+        output_file = os.path.join(abs_dir, file_name)
+        with open(output_file, "w", encoding="utf-8") as f:
+            json.dump(
+                json_data,
                 f,
                 ensure_ascii=False,
                 indent=4,
             )
-        logger.info(f"Results saved to {args.save_json}")
+        logger.info(f"Results saved to {output_file}")
     if args.save_results and RANK == 0:
         import pandas as pd
         df = pd.DataFrame(
