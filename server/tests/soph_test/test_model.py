@@ -450,7 +450,7 @@ if __name__ == "__main__":
         import json
         if args.save_json == 'auto':
             # 构建保存的数据结构 - Build data structure to save
-            file_name = f"{args.model_id}_{args.dtype}_{args.batch}_{args.input_length}_{args.max_new_tokens}_{args.mode}_{RANK}.json"
+            file_name = f"ret_{RANK}.json"
             abs_dir = os.path.join('/record/tgi_results', datetime.now().strftime("%Y-%m-%d-%H-%M-%S"))
             os.makedirs(abs_dir, exist_ok=True)
             json_data = {
@@ -479,7 +479,10 @@ if __name__ == "__main__":
                 }
             }
         else:
-            file_name = os.path.basename(args.save_json)
+            if args.save_json.endswith('.json'):
+                file_name = args.save_json.replace(".json", f"_{RANK}.json")
+            else:
+                file_name = f"{args.save_json}_{RANK}.json"
             abs_dir = os.path.dirname(os.path.abspath(args.save_json))
             os.makedirs(abs_dir, exist_ok=True)
 
