@@ -259,6 +259,10 @@ class Qwen2Layer(nn.Module):
             weights=weights,
             eps=config.rms_norm_eps,
         )
+        # some options about weight (such as contiguous) will induce significant memory consumption
+        # the cached weight(memory mapping) in RAM can be freed by relasing file handles.
+        # This will not result in additional time cost in weight loading
+        weights._handles.clear()
 
     def forward(
         self,
