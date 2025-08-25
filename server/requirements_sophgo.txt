@@ -5,6 +5,7 @@ peft==0.15.1
 transformers==4.51.2
 outlines==0.2.3
 setuptools
+accelerate==1.9.0
 
 torch==2.1.1+cpu
 numpy<2
