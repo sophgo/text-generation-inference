@@ -5,6 +5,8 @@ import time
 import torch
 import torch.distributed
 
+import torch_tpu
+
 import numpy as np
 
 from loguru import logger
@@ -59,6 +61,7 @@ from text_generation_server.models.globals import (
     ATTENTION,
     BLOCK_SIZE,
     CUDA_GRAPHS,
+    TPU_GRAPHS,
     REQUEST_LOGPROBS,
     TGI_WIGGLE_ROOM,
     get_adapter_to_index,
@@ -1412,6 +1415,7 @@ class FlashCausalLM(Model):
             self.head_size = head_size
 
         self.cuda_graphs = {}
+        self.tpu_graphs = {}
         self.kv_cache = []
         self.kv_cache_dtype = dtype if kv_cache_dtype is None else kv_cache_dtype
 
@@ -1474,6 +1478,75 @@ class FlashCausalLM(Model):
             )
             for _ in range(num_layers)
         ]
+
+    def tpu_graph_warmup(self, bs: int, max_s: int, max_bt: int):
+        input_ids = torch.zeros(bs, dtype=torch.int32, device=self.device)
+        position_ids = torch.zeros(bs, dtype=torch.int32, device=self.device)
+        slots = torch.arange(bs, dtype=torch.int32, device=self.device)
+        input_lengths_tensor = (
+            torch.ones(bs, dtype=torch.int32, device=self.device) * max_s
+        )
+        cache_lengths_tensor = torch.zeros(
+            bs, dtype=torch.int32, device=self.device
+        )
+        block_tables = torch.arange(
+            max_bt, dtype=torch.int32, device=self.device
+        ).repeat(bs)
+        block_tables = block_tables.reshape((bs, max_bt))
+
+        seqlen = Seqlen(
+            input_lengths=input_lengths_tensor,
+            cache_lengths=cache_lengths_tensor,
+            cu_seqlen_q=None,
+            max_q=1,
+            max_k=max_s,
+        )
+
+        # Run once outside to warmup
+        # This is necessary because some modules like RoPE might
+        # cache result.
+        self.model.forward(
+            input_ids=input_ids,
+            position_ids=position_ids,
+            cu_seqlen_prefill=None,
+            kv_cache=self.kv_cache,
+            block_tables=block_tables,
+            slots=slots,
+            seqlen=seqlen,
+            max_s=max_s,
+            prefill_cache_indices=None,
+            lm_head_indices=None,
+        )
+
+        graph = torch_tpu.tpu.TPUGraph(keep_graph=True)
+        self.tpu_graphs[bs] = {
+            "input_ids": input_ids,
+            "position_ids": position_ids,
+            "kv_cache": self.kv_cache,
+            "block_tables": block_tables,
+            "slots": slots,
+            "input_lengths": input_lengths_tensor,
+            "cache_lengths": cache_lengths_tensor,
+            "graph": graph,
+        }
+
+        torch_tpu.tpu.synchronize()
+        with torch_tpu.tpu.graph(graph):
+            logits, speculative_logits = self.model.forward(
+                input_ids=input_ids,
+                position_ids=position_ids,
+                cu_seqlen_prefill=None,
+                kv_cache=self.kv_cache,
+                block_tables=block_tables,
+                slots=slots,
+                seqlen=seqlen,
+                max_s=max_s,
+                prefill_cache_indices=None,
+                lm_head_indices=None,
+            )
+            self.tpu_graphs[bs]["logits"] = logits
+            self.tpu_graphs[bs]["speculative_logits"] = speculative_logits
+        torch_tpu.tpu.synchronize()
 
     def cuda_graph_warmup(self, bs: int, max_s: int, max_bt: int):
         max_bs = max(self.cuda_graphs.keys()) if self.cuda_graphs else None
@@ -1650,6 +1723,15 @@ class FlashCausalLM(Model):
             )
             assert max_input_tokens is not None
             assert max_total_tokens is not None
+
+            if TPU_GRAPHS and not self.speculate:
+                log_master(
+                    logger.info, f"TPU Graphs are enabled for sizes {TPU_GRAPHS}"
+                )
+                # Warmup TPU graphs
+                for bs in TPU_GRAPHS:
+                    self.tpu_graph_warmup(bs, max_total_tokens, max_total_tokens)
+
             return int(num_blocks * BLOCK_SIZE), max_input_tokens, max_total_tokens
         # Inspired by the original implementation in [vllm](https://github.com/vllm-project/vllm)
         # Calculate the number of blocks that can be allocated with the free memory
@@ -1958,14 +2040,14 @@ class FlashCausalLM(Model):
             max_s = min(self.max_past(), max_s)
 
         bs = input_ids.shape[0]
-        sorted_padded_bs = sorted([k for k in self.cuda_graphs.keys() if k >= bs])
+        sorted_padded_bs = sorted([k for k in self.tpu_graphs.keys() if k >= bs])
         if sorted_padded_bs:
             # Get associated cuda graph
-            cuda_graph = self.cuda_graphs[sorted_padded_bs[0]]
+            tpu_graph = self.tpu_graphs[sorted_padded_bs[0]]
         else:
-            cuda_graph = None
+            tpu_graph = None
 
-        if cu_seqlen_prefill is not None or cuda_graph is None:
+        if cu_seqlen_prefill is not None or tpu_graph is None:
             if ATTENTION == "flashinfer":
                 block_tables = block_tables_to_ragged(
                     block_tables=block_tables,
@@ -1975,6 +2057,9 @@ class FlashCausalLM(Model):
                     cache_lengths_tensor=batch.cache_lengths_tensor,
                     max_current_length=batch.max_current_length,
                 )
+            if input_lengths.device.type != 'cpu':
+                input_lengths = batch.input_lengths_tensor = batch.input_lengths_tensor.to('cpu')
+                cache_lengths_tensor = batch.cache_lengths_tensor = batch.cache_lengths_tensor.to('cpu')
             with self._forward_context(
                 block_tables=block_tables,
                 cu_seqlen_prefill=cu_seqlen_prefill,
@@ -2005,54 +2090,47 @@ class FlashCausalLM(Model):
                 if batch.prefill_cache_indices is not None:
                     batch.prefill_cache_indices = None
                 return logits, speculative_logits
-        # Copy inputs to the static inputs of the cuda graph
+
+        if input_lengths.device.type == 'cpu':
+            device = position_ids.device
+            input_lengths = batch.input_lengths_tensor = batch.input_lengths_tensor.to(device)
+            cache_lengths_tensor = batch.cache_lengths_tensor = batch.cache_lengths_tensor.to(device)
+
+        # Copy inputs to the static inputs of the tpu graph
         # Static inputs are potentially padded
-        cuda_graph["input_ids"][: input_ids.shape[0]] = input_ids
-        cuda_graph["position_ids"][: position_ids.shape[-1]] = position_ids
-        if ATTENTION == "flashinfer":
-            block_tables = block_tables_to_ragged(
-                block_tables=block_tables,
-                input_lengths=batch.input_lengths,
-                cache_lengths=batch.cache_lengths,
-                input_lengths_tensor=batch.input_lengths_tensor,
-                cache_lengths_tensor=batch.cache_lengths_tensor,
-                max_current_length=batch.max_current_length,
-            )
-            # assert block_tables.shape[0] >= slots.shape[0]
-            cuda_graph["block_tables"][: block_tables.shape[0]] = block_tables
-        else:
-            cuda_graph["block_tables"][
-                : block_tables.shape[0], : block_tables.shape[1]
-            ] = block_tables
+        tpu_graph["input_ids"][: input_ids.shape[0]] = input_ids
+        tpu_graph["position_ids"][: position_ids.shape[-1]] = position_ids
+        tpu_graph["block_tables"][
+            : block_tables.shape[0], : block_tables.shape[1]
+        ] = block_tables
 
         # XXX: This is working only because block 0 is reserved for the healthcheck
         # so it doesn't matter if we override it with bogus values.
-        cuda_graph["slots"].fill_(0)
-        cuda_graph["slots"][: slots.shape[0]] = slots
-        cuda_graph["input_lengths"].zero_()
-        cuda_graph["input_lengths"][: input_lengths.shape[0]] = input_lengths
-        cuda_graph["cache_lengths"].zero_()
-        cuda_graph["cache_lengths"][
+        tpu_graph["slots"].fill_(0)
+        tpu_graph["slots"][: slots.shape[0]] = slots
+        tpu_graph["input_lengths"].zero_()
+        tpu_graph["input_lengths"][: input_lengths.shape[0]] = input_lengths
+        tpu_graph["cache_lengths"].zero_()
+        tpu_graph["cache_lengths"][
             : cache_lengths_tensor.shape[0]
         ] = cache_lengths_tensor
 
         with self._forward_context(
-            block_tables=cuda_graph["block_tables"],
+            block_tables=tpu_graph["block_tables"],
             cu_seqlen_prefill=None,
-            input_lengths_tensor=cuda_graph["input_lengths"],
-            cache_lengths_tensor=cuda_graph["cache_lengths"],
-            state=cuda_graph["state"],
+            input_lengths_tensor=tpu_graph["input_lengths"],
+            cache_lengths_tensor=tpu_graph["cache_lengths"],
         ):
             # Replay the graph
-            cuda_graph["graph"].replay()
+            tpu_graph["graph"].replay()
 
         # Slice output to the correct shape
         speculative_logits = (
-            cuda_graph["speculative_logits"][:bs]
-            if cuda_graph["speculative_logits"] is not None
+            tpu_graph["speculative_logits"][:bs]
+            if tpu_graph["speculative_logits"] is not None
             else None
         )
-        logits = cuda_graph["logits"][:bs]
+        logits = tpu_graph["logits"][:bs]
         return logits, speculative_logits
 
     @tracer.start_as_current_span("generate_token")
@@ -2291,7 +2369,8 @@ class FlashCausalLM(Model):
             batch.slot_indices = batch.slot_indices.to(accepted_ids.dtype)
             #********************
             batch.slot_indices += accepted_ids
-            accepted_ids = accepted_ids.cpu()
+            if batch.input_lengths_tensor.device.type == 'cpu':
+                accepted_ids = accepted_ids.cpu()
             batch.cache_lengths_tensor += batch.input_lengths_tensor + accepted_ids - 1
             batch.input_lengths_tensor = torch.ones_like(batch.input_lengths_tensor)
 

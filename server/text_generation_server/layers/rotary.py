@@ -42,8 +42,8 @@ class PositionRotaryEmbedding(nn.Module):
         self._sin_k_cached = None
         self.scaling_factor = scaling_factor
         self.dynamic_args = None
-        self.cos_out = None
-        self.sin_out = None
+        self._cos_out = None
+        self._sin_out = None
 
     def forward(
         self,
@@ -268,6 +268,8 @@ class PositionRotaryEmbedding(nn.Module):
             freqs = torch.outer(t, self.inv_freq.to(device=t.device))
             self._cos_cached = torch.cos(freqs).to(dtype)
             self._sin_cached = torch.sin(freqs).to(dtype)
+            self._cos_out = torch.empty_like(self._cos_cached)
+            self._sin_out = torch.empty_like(self._sin_cached)
 
     def get_cos_sin(self, position_ids: torch.Tensor, max_s: int, dtype: torch.dtype):
         """
@@ -280,15 +282,16 @@ class PositionRotaryEmbedding(nn.Module):
             dtype = torch.float32
 
         self._update_cos_sin_cache(dtype, position_ids.device, max_s)
-        if self.cos_out is None or self.cos_out.shape[0] != position_ids.shape[0]:
-            self.cos_out = torch.empty((position_ids.shape[0], self._cos_cached.shape[1]), dtype = self._cos_cached.dtype, device = self._cos_cached.device)
-            self.sin_out = torch.empty((position_ids.shape[0], self._cos_cached.shape[1]), dtype = self._cos_cached.dtype, device = self._cos_cached.device)
 
-        torch.index_select(self._cos_cached, 0, position_ids, out = self.cos_out)
-        torch.index_select(self._sin_cached, 0, position_ids, out = self.sin_out)
+        b = position_ids.shape[0]
+        cos_out = self._cos_out[:b]
+        sin_out = self._sin_out[:b]
+
+        torch.index_select(self._cos_cached, 0, position_ids, out=cos_out)
+        torch.index_select(self._sin_cached, 0, position_ids, out=sin_out)
 
         # Note: this unsqueeze is not necessary on RoCm + VLLM ROPE implementation, but we leave it as is to avoid yet an other controlflow.
-        return self.cos_out.unsqueeze(1), self.sin_out.unsqueeze(1)
+        return cos_out.unsqueeze(1), sin_out.unsqueeze(1)
 
 
 class SuRotaryEmbedding(PositionRotaryEmbedding):
@@ -444,11 +447,11 @@ def find_correction_range(
     return max(low, 0), min(high, dim - 1)  # Clamp values just in case
 
 
-def linear_ramp_mask(min, max, dim):
+def linear_ramp_mask(min, max, dim, device):
     if min == max:
         max += 0.001  # Prevent singularity
 
-    linear_func = (torch.arange(dim, dtype=torch.float32) - min) / (max - min)
+    linear_func = (torch.arange(dim, dtype=torch.float32, device=device) - min) / (max - min)
     ramp_func = torch.clamp(linear_func, 0, 1)
     return ramp_func
 
@@ -515,7 +518,7 @@ class YarnPositionRotaryEmbedding(PositionRotaryEmbedding):
                 )
 
                 inv_freq_mask = (
-                    1 - linear_ramp_mask(low, high, self.dim // 2).float().to(device)
+                    1 - linear_ramp_mask(low, high, self.dim // 2, device=device).float()
                 ) * self.extrapolation_factor  # Get n-d rotational scaling corrected for extrapolation
                 inv_freq = (
                     inv_freq_interpolation * (1 - inv_freq_mask)
@@ -532,6 +535,8 @@ class YarnPositionRotaryEmbedding(PositionRotaryEmbedding):
             freqs = torch.outer(t, self.inv_freq.to(device=t.device))
             self._cos_cached = (torch.cos(freqs) * self.mscale).to(dtype)
             self._sin_cached = (torch.sin(freqs) * self.mscale).to(dtype)
+            self._cos_out = torch.empty_like(self._cos_cached)
+            self._sin_out = torch.empty_like(self._sin_cached)
 
 
 def apply_llama3_scaling(

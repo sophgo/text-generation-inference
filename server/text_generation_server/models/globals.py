@@ -62,6 +62,23 @@ if cuda_graphs is not None:
 
 CUDA_GRAPHS = cuda_graphs
 
+tpu_graphs = os.getenv("TPU_GRAPHS")
+if tpu_graphs is not None:
+    try:
+        tpu_graphs = [int(item) for item in tpu_graphs.split(",")]
+    except Exception as e:
+        raise RuntimeError(
+            f"Could not parse cuda graphs {tpu_graphs}, expected comma separated list for batch sizes to run on: {e}"
+        )
+else:
+    tpu_graphs = None
+# sorting the cuda graphs in descending order helps reduce the
+# memory impact and results in less memory usage
+if tpu_graphs is not None:
+    tpu_graphs.sort(reverse=True)
+
+TPU_GRAPHS = tpu_graphs
+
 # NOTE: eventually we should move this into the router and pass back the
 # index in all cases.
 ADAPTER_TO_INDEX: Optional[Dict[str, int]] = None

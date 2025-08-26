@@ -498,6 +498,7 @@ class TestModelRunner:
         else:
             request_gen = RequestGenerate(self.model)
 
+        tpu_graph_enabled = os.environ.get("PYTORCH_TPU_ALLOCATOR")
         profile_starting_token = soph_config.PROFILE_STARTING_TOKEN
         prof = None
 
@@ -515,6 +516,11 @@ class TestModelRunner:
                 for i, tokens in enumerate(next_batch.all_input_ids)
             }
             real_input_tokens_len = [len(b) for b in next_batch.all_input_ids]
+
+            if tpu_graph_enabled:
+                max_sq = max(real_input_tokens_len) + max_new_tokens
+                self.model.tpu_graph_warmup(batch_size, max_sq, max_sq)
+
             for i in range(max_new_tokens):
                 if idx > 0 and ENABLE_PROFILE and i >= profile_starting_token:
                     torch.ops.my_ops.enable_profile(int(1e6), BOOK_KEEPING)

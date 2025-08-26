@@ -571,8 +571,8 @@ class DeepseekV3MoE(nn.Module):
         self.process_group = weights.process_group
         self.max_seq_len = 0
 
-    def update_buffer(self, seqlen, device):
-        if seqlen <= self.max_seq_len:
+    def update_buffer(self, seqlen, device, force_update=False):
+        if not force_update and seqlen <= self.max_seq_len:
             return
         self.max_seq_len = seqlen
 
@@ -588,11 +588,12 @@ class DeepseekV3MoE(nn.Module):
         out: torch.Tensor,
         gathered_experts_out_buf: torch.Tensor,
         shared_expert_out_buf: torch.Tensor,
+        is_graph_mode,
         default_device,
         default_dtype):
 
         seq_len, h = x.shape
-        self.update_buffer(seq_len, x.device)
+        self.update_buffer(seq_len, x.device, is_graph_mode)
         router_logits = self.router_logits[:seq_len]
         routing_weights = self.routing_weights[:seq_len]
         selected_experts = self.selected_experts[:seq_len]
@@ -711,6 +712,7 @@ class DeepseekV3Layer(nn.Module):
         mlp_buffer,
         gathered_experts_out_buf: torch.Tensor,
         shared_expert_out_buf: torch.Tensor,
+        is_graph_mode,
         default_device,
         default_dtype
     ):
@@ -745,6 +747,7 @@ class DeepseekV3Layer(nn.Module):
             rms_buffer, mlp_buffer,
             gathered_experts_out_buf,
             shared_expert_out_buf,
+            is_graph_mode,
             default_device,
             default_dtype)
         #t.end()
@@ -824,7 +827,8 @@ class DeepseekV3Model(torch.nn.Module):
         default_device = hidden_states.device
         default_dtype = hidden_states.dtype
         residual = None
-        if self.mlp_buffer is None or hidden_states.shape[0] != self.mlp_buffer.shape[0]:
+        is_graph_mode = input_lengths.device.type != 'cpu'
+        if is_graph_mode or self.mlp_buffer is None or hidden_states.shape[0] != self.mlp_buffer.shape[0]:
             self.rms_buffer = torch.empty_like(hidden_states)
             self.attn_buffer = {}
             seqlen = hidden_states.shape[0]
@@ -889,6 +893,7 @@ class DeepseekV3Model(torch.nn.Module):
                 mlp_buffer,
                 self.gathered_experts_out_buf,
                 self.shared_expert_out_buf,
+                is_graph_mode,
                 default_device,
                 default_dtype
             )
