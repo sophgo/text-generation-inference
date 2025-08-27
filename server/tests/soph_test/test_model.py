@@ -324,7 +324,7 @@ def test_whole_model(
             if repeat_i > 0 and ENABLE_PROFILE and i >= profile_starting_token:
                 torch.ops.my_ops.enable_profile(int(1e6), BOOK_KEEPING)
 
-            if RANK == 0 and prof is None and soph_config.ENABLE_TORCH_PROFILE and repeat_i > 0 and i >= profile_starting_token:
+            if prof is None and soph_config.ENABLE_TORCH_PROFILE and repeat_i > 0 and i >= profile_starting_token:
                 from torch.profiler import profile, ProfilerActivity
                 activities = [ProfilerActivity.CPU]
                 prof = profile(activities=activities)
@@ -367,7 +367,7 @@ def test_whole_model(
         torch.ops.my_ops.disable_profile()
     if prof is not None:
         prof.stop()
-        prof.export_chrome_trace("profile.trace.json")
+        prof.export_chrome_trace(f"profile.trace.rank{RANK}.json")
 
     del cache_manager
     logger.info(f"-----------------------------")
