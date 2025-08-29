@@ -90,8 +90,9 @@ class TextTools:
 class Model:
     def __init__(self):
         self.client = OpenAI(
-                base_url=f"http://127.0.0.1:80/v1",
-            api_key="-"
+            base_url=f"http://127.0.0.1:80/v1",
+            api_key="-",
+            timeout=3600
         )
 
     def post_request_generate(self, msg, max_tokens=512):
@@ -121,31 +122,80 @@ class Params:
             ((0, 256), 1024, 0.02),
             ((256, 512), 2048, 0.04),
             ((512, 1024), 4096, 0.06),
-            ((512, 1024), 8192, 0.03),
+            ((512, 1024), 4096, 0.03),
             ((1024, 2048), 4096, 0.08),
-            ((1024, 2048), 8192, 0.04),
+            ((1024, 2048), 4096, 0.04),
             ((2048, 4096), 4096, 0.2),
-            ((2048, 4096), 16384, 0.05),
+            ((2048, 4096), 4096, 0.05),
             ((4096, 8192), 4096, 0.2),
-            ((4096, 8192), 16384, 0.05),
+            ((4096, 8192), 2048, 0.05),
             ((8192, 16384), 4096, 0.1),
-            ((8192, 16384), 16384, 0.05),
+            ((8192, 16384), 2048, 0.05),
             ((16384, 32768), 4096, 0.08),
+        ]
+
+        self.input_dist = [
+            ((5, 1024), 0.2),
+            ((1025, 2048), 0.15),
+            ((2049, 3584), 0.2),
+            ((3585, 5120), 0.15),
+            ((5121, 10240), 0.1),
+            ((10241, 16384), 0.1),
+            ((16385, 32768), 0.1),
+        ]
+        self.output_dist = [
+            ((5, 1024), 0.2),
+            ((1025, 2048), 0.25),
+            ((2049, 3584), 0.2),
+            ((3585, 5120), 0.15),
+            ((5121, 10240), 0.1),
+            ((10241, 16384), 0.1),
+        ]
+        self.batch_dist = [
+            ((1, 5), 0.2),
+            ((6,10), 0.3),
+            ((11, 20), 0.25),
+            ((21, 50), 0.15),
+            ((51, 128), 0.1),
         ]
 
         self.row_repeat = []
         for idx, item in enumerate(self.dist_prob):
             self.row_repeat += [idx] * int(item[2] * 100)
+        self.input_repeat = []
+        for idx, item in enumerate(self.input_dist):
+            self.input_repeat += [idx] * int(item[1] * 100)
+        self.output_repeat = []
+        for idx, item in enumerate(self.output_dist):
+            self.output_repeat += [idx] * int(item[1] * 100)
+        self.batch_repeat = []
+        for idx, item in enumerate(self.batch_dist):
+            self.batch_repeat += [idx] * int(item[1] * 100)
 
-    def rand_gen(self):
+    def rand_gen_(self):
         row_select = random.choice(self.row_repeat)
         input_range, output, _ = self.dist_prob[row_select]
         input_length = random.randint(input_range[0], input_range[1])
         output_length = output
         return input_length, output_length
+    
+    def rand_gen(self):
+        input_row_select = random.choice(self.input_repeat)
+        input_range, _ = self.input_dist[input_row_select]
+        input_length = random.randint(input_range[0], input_range[1])
+        output_row_select = random.choice(self.output_repeat)
+        output_range, _ = self.output_dist[output_row_select]
+        output_length = random.randint(output_range[0], output_range[1])
+        return input_length, output_length
+        
+    def rand_gen_batch(self):
+        batch_row_select = random.choice(self.batch_repeat)
+        batch_range, _ = self.batch_dist[batch_row_select]
+        batch_length = random.randint(batch_range[0], batch_range[1])
+        return batch_length
 
     def gen_batch_param(self):
-        batch = random.randint(1, self.max_batch_size)
+        batch = self.rand_gen_batch()
         input_tokens = []
         output_tokens = []
 
