@@ -860,8 +860,7 @@ class DeepseekV3Model(torch.nn.Module):
         # kvu cache
         kvu = None
         if cu_seqlen_prefill is not None:
-            max_cache_len = int(cache_lengths.amax().item())
-            kvu = torch.empty((max_s + max_cache_len, self.num_heads, self.qk_nope_head_dim + self.value_head_size), dtype=default_dtype).to(default_device)
+            kvu = torch.empty((max_s, self.num_heads, self.qk_nope_head_dim + self.value_head_size), dtype=default_dtype).to(default_device)
 
          # mask
         mask = None
