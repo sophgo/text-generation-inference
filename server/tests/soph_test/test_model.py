@@ -9,6 +9,7 @@ from loguru import logger
 from abc import abstractmethod
 import math
 import numpy as np
+import torch
 import sys
 from collections import defaultdict
 from enum import Enum
@@ -496,6 +497,10 @@ class TestModelRunner:
             request_gen = RequestChat(self.model)
         else:
             request_gen = RequestGenerate(self.model)
+
+        profile_starting_token = soph_config.PROFILE_STARTING_TOKEN
+        prof = None
+
         for idx in range(2):
             logger.warning(f'================================ Run iter: {idx if idx else "Warmup"} ================================')
             time_list = []
@@ -511,6 +516,14 @@ class TestModelRunner:
             }
             real_input_tokens_len = [len(b) for b in next_batch.all_input_ids]
             for i in range(max_new_tokens):
+                if idx > 0 and ENABLE_PROFILE and i >= profile_starting_token:
+                    torch.ops.my_ops.enable_profile(int(1e6), BOOK_KEEPING)
+                if prof is None and soph_config.ENABLE_TORCH_PROFILE and idx > 0 and i >= profile_starting_token:
+                    from torch.profiler import profile, ProfilerActivity
+                    activities = [ProfilerActivity.CPU]
+                    prof = profile(activities=activities)
+                    prof.start()
+
                 os.environ["TOKEN_IDX"] = str(i)
                 generate_start = time.time_ns()
                 generations, next_batch, (forward_ns, decode_ns) = (
@@ -538,6 +551,11 @@ class TestModelRunner:
             f"rank: {RANK}, Real input length: {real_input_tokens_len}, real output length: {generated_tokens_len}"
         )
         logger.warning(f"rank: {RANK}, FTL: {FTL_ms:.1f}ms, TPS: {TPS:.1f}")
+        if idx > 0 and ENABLE_PROFILE:
+            torch.ops.my_ops.disable_profile()
+        if prof is not None:
+            prof.stop()
+            prof.export_chrome_trace(f"profile.trace.rank{RANK}.json")
 
         case_result = CaseResult(
             benchmark=CaseResult.Benchmark(
