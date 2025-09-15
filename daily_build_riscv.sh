@@ -38,3 +38,8 @@ fi
 # build & export docker image
 docker build --build-arg PIP_INDEX_URL=${PIP_INDEX_URL} -f ${DOCKERFILE} -t ${IMAGE_NAME}:${IMAGE_TAG} .
 docker save ${IMAGE_NAME}:${IMAGE_TAG} | bzip2 > docker-${IMAGE_NAME}-${IMAGE_TAG}-${DATE}-${COMMIT_ID}-${TORCH_TPU_COMMIT_ID}.tar.bz2
+
+# clean docker iamge
+if docker images -q ${IMAGE_NAME}:${IMAGE_TAG}; then
+    docker image rm -f ${IMAGE_NAME}:${IMAGE_TAG}
+fi

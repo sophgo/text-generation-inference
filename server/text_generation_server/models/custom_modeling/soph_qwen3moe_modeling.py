@@ -485,6 +485,7 @@ class Qwen3moeLayer(nn.Module):
             weights=weights,
             eps=config.rms_norm_eps,
         )
+        weights._handles.clear()
 
     def forward(
         self,
