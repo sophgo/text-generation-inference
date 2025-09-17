@@ -125,7 +125,9 @@ FROM ubuntu:24.04 AS base
 # Text Generation Inference base env
 WORKDIR /usr/src
 
-RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+RUN sed -i 's/archive.ubuntu.com/mirrors.tuna.tsinghua.edu.cn/g' /etc/apt/sources.list && \
+    sed -i 's/security.ubuntu.com/mirrors.tuna.tsinghua.edu.cn/g' /etc/apt/sources.list && \
+    apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         libssl-dev \
         ca-certificates \
         make \
@@ -138,6 +140,10 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
         protobuf-compiler \
         libprotobuf-dev \
         && rm -rf /var/lib/apt/lists/*
+
+ARG PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
+ENV PIP_INDEX_URL=${PIP_INDEX_URL}
+ENV PIP_EXTRA_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
 
 RUN curl -LsSf https://astral.sh/uv/install.sh | sh
 ENV PATH="$PATH:/root/.local/bin"
@@ -153,12 +159,13 @@ RUN uv python install ${PYTHON_VERSION}
 ENV VIRTUAL_ENV=/usr/src/.venv/
 ENV PATH="$PATH:/usr/src/.venv/bin/"
 
-RUN apt-get update && apt-get install -y \
+RUN sed -i 's/archive.ubuntu.com/mirrors.tuna.tsinghua.edu.cn/g' /etc/apt/sources.list && \
+    sed -i 's/security.ubuntu.com/mirrors.tuna.tsinghua.edu.cn/g' /etc/apt/sources.list && \
+    apt-get update && apt-get install -y \
         autoconf \
         automake \
         libtool \
         patchelf \
-#        python${PYTHON_VERSION}-dev \
         libjpeg-dev \
         libpng-dev \
         zlib1g-dev \
@@ -171,25 +178,12 @@ RUN apt-get update && apt-get install -y \
         llvm-15 \
         llvm-15-dev \
         clang-15 \
-#        python${PYTHON_VERSION} \
         && rm -rf /var/lib/apt/lists/*
 
 # Install server
 COPY proto proto
 COPY server server
 COPY server/Makefile server/Makefile
-#ENV HF_KERNELS_CACHE=/kernels
-#ENV LLVM_CONFIG=/usr/bin/llvm-config-15
-
-#RUN cd server && uv pip install -r requirements_gen.txt --no-cache-dir
-#ENV GRPC_PYTHON_CFLAGS="-I/usr/include/riscv64-linux-gnu -latomic"
-#ENV LDFLAGS="-L/usr/lib/riscv64-linux-gnu -latomic"
-#ENV CFLAGS="-I/usr/include/riscv64-linux-gnu"
-#ENV GRPC_PYTHON_LDFLAGS="-latomic"
-#RUN pip  uninstall -y grpcio grpcio-tools protobuf
-#RUN uv pip install --no-binary grpcio grpcio-tools protobuf==5.29.3 --no-cache-dir
-
-#RUN cd server && make gen-server-raw
 
 ENV HF_HOME=/data \
     HF_HUB_ENABLE_HF_TRANSFER=1 \
@@ -199,11 +193,6 @@ ENV HF_HOME=/data \
 # Model related
 ENV ATTENTION=paged \
     PREFIX_CACHING=0
-
-#WORKDIR /usr/src
-
-#COPY proto proto
-#COPY server server
 
 # Copy TGI bins
 COPY --from=builder /usr/src/target/release-opt/text-generation-* /usr/local/bin/
@@ -218,13 +207,10 @@ RUN cd third-party \
  && rm -rf *
 ENV LD_LIBRARY_PATH=/usr/src/.venv/lib/python3.11/site-packages/torch/lib 
 
-ARG PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
 # Install text-generation-server & depends
 RUN cd server \
     && uv pip install -r requirements_sophgo_riscv.txt --no-cache-dir --index-url ${PIP_INDEX_URL} \
     && uv pip install -e . --no-cache-dir --index-url ${PIP_INDEX_URL}
-
-#RUN uv pip install pydantic cloudpickle diskcache numba outlines_core==0.1.26 outlines==0.2.3 accelerate==1.3.0 --no-cache-dir
 
 COPY --from=builder /lib/riscv64-linux-gnu/libpython3.11.so.1.0 /lib/riscv64-linux-gnu/
 COPY --from=builder /usr/lib/python3.11 /usr/lib/python3.11
