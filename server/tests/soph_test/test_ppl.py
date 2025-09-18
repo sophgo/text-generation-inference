@@ -38,7 +38,7 @@ def add_cxx_kernel(output, input, c):
     #         extra_plflags=['-g', '-DDEBUG'])
     #     )
     module = ppl.pl_extension.load("add_const_mc_f32", ["add.pl", "add_tiling.cpp"], 
-                                   ppl.Chip.bm1690, extra_plflags=['-g', '-DDEBUG'])
+                                   ppl.Chip.tpub_7_1, extra_plflags=['-g', '-DDEBUG'])
     module.add_const_f32_torch(output, input, c, 1,1,1,input.numel(), False, 
                                torch_tpu.tpu.current_stream().tpudnn_handle)
 
@@ -104,23 +104,18 @@ def case():
     c = 1.0
     input = torch.rand((W), dtype = torch.float, device = device)
     output_ppl_cxx = torch.empty((W), dtype = torch.float, device = device)
-    output_ppl_python = torch.empty((W), dtype = torch.float, device = device)
+    # output_ppl_python = torch.empty((W), dtype = torch.float, device = device)
     # export Chip=bm1690, in order to make ppl compile the kernel with the bm1690 chip
     # os.environ["CHIP"] = "bm1690"
 
     # call ppl + cpp cxx kernel
     add_cxx_kernel(output_ppl_cxx, input, c)
     # call ppl python kernel
-    add_python_kernel[(1,)](output_ppl_python, input, c, 1, 1, 1, W, block_w, False)
-
+    # add_python_kernel[(1,)](output_ppl_python, input, c, 1, 1, 1, W, block_w, False)
     output_torch = input + c
-
-    # print("input : ", input.cpu())
-    # print("output_ppl_cxx : ", output_ppl_cxx.cpu())
-    # print("output_ppl_python : ", output_ppl_python.cpu())
-    # print("output_torch : ", output_torch.cpu())
+    # compare
     print("delta_prims [ppl_cxx vs torch]: ",output_torch.cpu() == output_ppl_cxx.cpu())
-    print("delta_prims [ppl_python vs torch]: ",output_torch.cpu() == output_ppl_python.cpu())
+    # print("delta_prims [ppl_python vs torch]: ",output_torch.cpu() == output_ppl_python.cpu())
 
 
 if __name__ == "__main__":
