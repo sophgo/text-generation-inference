@@ -288,10 +288,23 @@ class FlashQwen3moeAttention(torch.nn.Module):
         self.q_norm(query, q)
         self.k_norm(key, k)
 
-        block_size = kv_cache.value.shape[1]
-        torch.ops.my_ops.hybrid_attention(attn_output[1], mode_tensor, query, key, value, kv_cache.key, kv_cache.value,
-                                        cos, sin, input_lengths, cache_lengths, prompt_lengths, slots, block_tables, mask,
-                                        block_tables.size(1), max_s, block_size, self.softmax_scale)
+        torch.ops.my_ops.paged_attention_v2(
+            attn_output[1],
+            query,
+            key,
+            value,
+            kv_cache.key,
+            kv_cache.value,
+            cos,
+            sin,
+            input_lengths,
+            cache_lengths,
+            slots,
+            block_tables,
+            mask,
+            self.softmax_scale
+        )
+
         if self.quantized and cu_seqlen_prefill is not None:
             out = self.o_proj_dequant(attn_output[1].view(-1, self.num_heads * self.head_size))
         elif self.quantized:

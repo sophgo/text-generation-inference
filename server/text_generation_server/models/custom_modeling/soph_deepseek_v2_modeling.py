@@ -371,10 +371,23 @@ class DeepseekV2Attention(torch.nn.Module):
         paded_value[..., :self.value_head_size] = value
         value = paded_value
 
-        block_size = kv_cache.value.shape[1]
-        torch.ops.my_ops.hybrid_attention(attention_output[1], mode_tensor, query, key, value, kv_cache.key, kv_cache.value,
-                                        cos, sin, input_lengths, cache_lengths, prompt_lengths, slots, block_tables, mask,
-                                        block_tables.size(1), max_s, block_size, self.softmax_scale)
+        torch.ops.my_ops.paged_attention_v2(
+            attention_output[1],
+            query,
+            key,
+            value,
+            kv_cache.key,
+            kv_cache.value,
+            cos,
+            sin,
+            input_lengths,
+            cache_lengths,
+            slots,
+            block_tables,
+            mask,
+            self.softmax_scale
+        )
+
         if self.quantized:
             out = self.o_proj(attention_output[1][..., : self.value_head_size].contiguous().view(-1, self.num_heads * self.value_head_size),
                               output=attention_output[2])

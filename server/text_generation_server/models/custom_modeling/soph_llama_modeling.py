@@ -334,14 +334,24 @@ class FlashLlamaAttention(torch.nn.Module):
         key = kv_view(key)
         value = kv_view(value)
 
-        block_size = kv_cache.value.shape[1]
-        torch.ops.my_ops.hybrid_attention(attn_output[1], mode_tensor, query, key, value, kv_cache.key, kv_cache.value,
-                                        cos, sin, input_lengths, cache_lengths, prompt_lengths, slots, block_tables, mask,
-                                        block_tables.size(1), max_s, block_size, self.softmax_scale)
-        if self.quantized:
-            out = self.o_proj(attn_output[1].view(-1, self.num_heads * self.head_size), output=attn_output[2])
-        else:
-            out = self.o_proj(attn_output[1].view(-1, self.num_heads * self.head_size), output=attn_output[2])
+        torch.ops.my_ops.paged_attention_v2(
+            attn_output[1],
+            query,
+            key,
+            value,
+            kv_cache.key,
+            kv_cache.value,
+            cos,
+            sin,
+            input_lengths,
+            cache_lengths,
+            slots,
+            block_tables,
+            mask,
+            self.softmax_scale
+        )
+
+        out = self.o_proj(attn_output[1].view(-1, self.num_heads * self.head_size), output=attn_output[2])
         return out
 
 class SophLlamaMLP(nn.Module):
