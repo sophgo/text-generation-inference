@@ -334,7 +334,11 @@ class FlashLlamaAttention(torch.nn.Module):
         key = kv_view(key)
         value = kv_view(value)
 
-        torch.ops.my_ops.paged_attention_v2(
+        is_prefill = cu_seqlen_prefill is not None
+        cpu_lengths = input_lengths.device.type == 'cpu'
+        opts = [max_s, (2 if is_prefill else 3)] if not cpu_lengths else [0, 0]
+
+        torch.ops.my_ops.paged_attention_v3(
             attn_output[1],
             query,
             key,
@@ -348,7 +352,8 @@ class FlashLlamaAttention(torch.nn.Module):
             slots,
             block_tables,
             mask,
-            self.softmax_scale
+            self.softmax_scale,
+            *opts
         )
 
         out = self.o_proj(attn_output[1].view(-1, self.num_heads * self.head_size), output=attn_output[2])
@@ -659,9 +664,10 @@ class FlashLlamaModel(torch.nn.Module):
         default_dtype = inputs_embeds.dtype
         residual = None
         # calculate prompt length
-        prompt_lengths = input_lengths + cache_lengths
+        prompt_lengths = None
 
-        if self.mlp_buffer is None or inputs_embeds.shape[0] != self.mlp_buffer.shape[0]:
+        is_graph_mode = input_lengths.device.type != 'cpu'
+        if is_graph_mode or self.mlp_buffer is None or inputs_embeds.shape[0] != self.mlp_buffer.shape[0]:
             self.mlp_buffer = torch.empty_like(inputs_embeds)
             self.attn_buffer = []
             self.attn_buffer.append(inputs_embeds.new_empty(inputs_embeds.shape[0], (self.num_heads + 2 * self.num_key_value_heads) * self.head_size))
