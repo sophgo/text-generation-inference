@@ -7,6 +7,7 @@ from openai import OpenAI
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import random
 import asyncio
+import time
 
 
 def parse_args():
@@ -243,9 +244,12 @@ if __name__ == "__main__":
         max_total_tokens=args.max_total_tokens,
         max_batch_size=args.max_batch_size
     )
+    all_start = time.time()
     for idx in range(args.loop):
+        case_start = time.time()
         batch, input_tokens, output_tokens = param.gen_batch_param()
-        print(f"##################### {idx} batch EXP: {batch} vs REL: {len(input_tokens)}:\n{input_tokens=}\n{output_tokens=}")
+        cur_time = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
+        print(f"[{cur_time}]##################### {idx} batch EXP: {batch} vs REL: {len(input_tokens)}:\n{input_tokens=}\n{output_tokens=}")
 
         batch_input_text = [
             text_tools.padding_and_truncation(
@@ -258,6 +262,10 @@ if __name__ == "__main__":
         )
 
         asyncio.run(single_task(batch_input_text, pretask_text, output_tokens))
+        case_end = time.time()
+        print(f"case {idx} done, cost: {case_end - case_start:.1f}s")
+    all_end = time.time()
+    print(f"all done, cost: {all_end - all_start:.1f}s")
 
 
 '''
