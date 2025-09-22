@@ -30,7 +30,7 @@ MAX_IMG_TOKEN = soph_config.MAX_IMG_TOKEN
 ENABLE_PROFILE = soph_config.ENABLE_PROFILE
 BOOK_KEEPING = soph_config.PROFILE_BOOK_KEEPING
 
-log_file = f"{os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))}/run_local_{RANK}.log"
+log_file = f"{os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))}/run_local_{RANK}.txt"
 if os.path.exists(log_file):
     os.remove(log_file)
 logger.add(log_file, level=soph_config.SLOG_LEVEL)
@@ -129,6 +129,15 @@ def collect_meta():
         logger.error(f"Failed to collect torch version info: {e}")
         torch_version_info = traceback.format_exc()
 
+    try:
+        # get SN number
+        driver = subprocess.check_output("/opt/tpuv7/tpuv7-current/bin/test_tpuv7_manager 0 1", shell=True).decode(
+            "utf-8"
+        )
+    except subprocess.CalledProcessError as e:
+        logger.error(f"Failed to collect driver version info: {e}")
+        driver = traceback.format_exc() + str(e.stdout)+ str(e.stderr)
+
     return Meta(
         uuid=str(uuid4()),
         timestamp=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
@@ -136,6 +145,7 @@ def collect_meta():
         tpu=versions(),
         torch=torch_version_info,
         sys_env=dict(os.environ),
+        driver=driver,
         tgi={
             "exec_file": os.path.abspath(__file__),
         },
@@ -154,6 +164,8 @@ class Meta:
     torch: str
     sys_env: dict
     tgi: dict
+    driver: str
+
 
 @dataclass
 class CaseResult:
@@ -188,6 +200,8 @@ class CaseResult:
     performance: Performance
     quality: Quality
     inference_data: Texts
+    start_time: str
+    end_time: str
 
     def save_csv(self, path):
         import pandas as pd
@@ -479,6 +493,7 @@ class TestModelRunner:
     def run_test_case(
         self, batch_size, input_length, max_new_tokens, mode=ReqMode.GENERATE
     ) -> CaseResult:
+        start_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         logger.error(
             f"Running test case: batch_size={batch_size}, input_length={input_length}, max_new_tokens={max_new_tokens}, mode={mode}"
         )
@@ -563,6 +578,7 @@ class TestModelRunner:
             prof.stop()
             prof.export_chrome_trace(f"profile.trace.rank{RANK}.json")
 
+        end_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         case_result = CaseResult(
             benchmark=CaseResult.Benchmark(
                 model_id=self.model_id,
@@ -585,6 +601,8 @@ class TestModelRunner:
                 real_output_len=generated_tokens_len,
                 text_generated_ids=dict(generated_ids),
             ),
+            start_time=start_time,
+            end_time=end_time,
         )
 
         del cache_manager
@@ -634,4 +652,3 @@ if __name__ == "__main__":
         logger.info(f"Results saved to {output_file}")
     if args.save_results and RANK == 0:
         result.save_csv(f"results_{RANK}.csv")
-

@@ -1,4 +1,5 @@
 import argparse
+import sys
 import base64
 import os
 from datetime import datetime
@@ -152,17 +153,29 @@ if __name__ == "__main__":
             logger.warning(f"Case {case} already recorded, skip.")
             continue
         run_records.record(case)
-        batch = case.get("batch_size", 1)
-        input_length = case.get("input_length", 128)
-        max_new_tokens = case.get("max_new_tokens", 128)
-        mode = ReqMode[case.get("mode", "GENERATE").upper()]
+        batch = case["batch_size"]
+        input_length = case["input_length"]
+        max_new_tokens = case["max_new_tokens"]
+        mode = ReqMode[case["mode"].upper()]
+
+        case_start_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
+        logger.info(
+            f"Starting case at {case_start_time}: batch={batch}, input_length={input_length}, max_new_tokens={max_new_tokens}, mode={mode}"
+        )
+
         case_result = runner.run_test_case(batch, input_length, max_new_tokens, mode)
+
+        case_end_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
+        logger.info(
+            f"Completed case at {case_end_time}: batch={batch}, input_length={input_length}, max_new_tokens={max_new_tokens}, mode={mode}"
+        )
+
         results.case_results.append(case_result)
         if result_pth:
             results.save_json(result_pth)
 
 
-'''
+"""
 cases example:
 [
     {
@@ -184,4 +197,4 @@ cases example:
         "mode": "chat"
     }
 ]
-'''
+"""
