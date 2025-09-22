@@ -42,8 +42,6 @@ class PositionRotaryEmbedding(nn.Module):
         self._sin_k_cached = None
         self.scaling_factor = scaling_factor
         self.dynamic_args = None
-        self._cos_out = None
-        self._sin_out = None
 
     def forward(
         self,
@@ -268,10 +266,8 @@ class PositionRotaryEmbedding(nn.Module):
             freqs = torch.outer(t, self.inv_freq.to(device=t.device))
             self._cos_cached = torch.cos(freqs).to(dtype)
             self._sin_cached = torch.sin(freqs).to(dtype)
-            self._cos_out = torch.empty_like(self._cos_cached)
-            self._sin_out = torch.empty_like(self._sin_cached)
 
-    def get_cos_sin(self, position_ids: torch.Tensor, max_s: int, dtype: torch.dtype):
+    def get_cos_sin(self, position_ids: torch.Tensor, max_s: int, dtype: torch.dtype, force_new_buffer=False):
         """
         Return cos and sin for the asked position ids
         """
@@ -283,16 +279,11 @@ class PositionRotaryEmbedding(nn.Module):
 
         self._update_cos_sin_cache(dtype, position_ids.device, max_s)
 
-        b = position_ids.shape[0]
-        cos_out = self._cos_out[:b]
-        sin_out = self._sin_out[:b]
-
-        torch.index_select(self._cos_cached, 0, position_ids, out=cos_out)
-        torch.index_select(self._sin_cached, 0, position_ids, out=sin_out)
+        cos = torch.index_select(self._cos_cached, 0, position_ids)
+        sin = torch.index_select(self._sin_cached, 0, position_ids)
 
         # Note: this unsqueeze is not necessary on RoCm + VLLM ROPE implementation, but we leave it as is to avoid yet an other controlflow.
-        return cos_out.unsqueeze(1), sin_out.unsqueeze(1)
-
+        return cos.unsqueeze(1), sin.unsqueeze(1)
 
 class SuRotaryEmbedding(PositionRotaryEmbedding):
     def __init__(
@@ -535,8 +526,6 @@ class YarnPositionRotaryEmbedding(PositionRotaryEmbedding):
             freqs = torch.outer(t, self.inv_freq.to(device=t.device))
             self._cos_cached = (torch.cos(freqs) * self.mscale).to(dtype)
             self._sin_cached = (torch.sin(freqs) * self.mscale).to(dtype)
-            self._cos_out = torch.empty_like(self._cos_cached)
-            self._sin_out = torch.empty_like(self._sin_cached)
 
 
 def apply_llama3_scaling(
