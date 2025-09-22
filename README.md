@@ -449,6 +449,43 @@ Chat模式 VS Generation模式：
 - Chat模式会生成整个推理过程，包含答案选项。
 
 
+## TPU Graph
+
+推理时开启 TPU Graph 可以降低 Host 调度开销，在单 batch 情况或者 Host CPU 单核性能不高（如 RISC-V）时可以显著提升推理性能。
+
+### 单测开启 TPU Graph
+
+TPU Graph 捕获过程中要用到支持 Memory pool ID 的 PyTorch 内存分配器，单测时只要指定该内存分配器实现即可使用 TPU Graph 推理。
+
+```shell
+PYTORCH_TPU_ALLOCATOR=caching torchrun --nproc_per_node 8 --nnodes 1 server/tests/soph_test/test_model.py \
+    --model-id /data/DeepSeek-V3/ --max-new-tokens 128 --input-length 128 --batch 1 --mode generate
+```
+
+### 服务启动
+
+服务启动时还需额外配置 decode 过程中要捕获的 batch size。
+
+```shell
+docker run -v /data:/data -v /opt/:/opt/  \
+    --env PYTORCH_TPU_ALLOCATOR=caching \
+    --env TPU_GRAPHS=1,4,8,16 \
+    -v /dev:/dev \
+    --privileged -td \
+    -p 8080:80 \
+    --entrypoint /usr/src/server/soph_entrypoint.sh \
+    --name tgi-deepseekv3-service soph_tgi:3.2.0-slim --model-id /data/DeepSeek-V3 --num-shard 8
+
+# 如手动启动则直接添加环境变量
+PYTORCH_TPU_ALLOCATOR=caching TPU_GRAPHS=1,4,8,16 /usr/src/server/soph_entrypoint.sh \
+    --model-id /data/DeepSeek-V3 --num-shard 8
+```
+
+### 注意
+
++ TPU Graph 暂时不兼容 prefill-chunking、投机解码功能；
++ TPU Graph 比 eager mode 会占用更多内存，用做计算中间 buffer 和存储计算图。
+
 ## Prefix-Caching功能测试
 
 ### 功能介绍
