@@ -916,6 +916,8 @@ class FlashDeepseekV3ForCausalLM(torch.nn.Module):
             weights=weights,
         )
 
+        self.hybrid_mode_attention = True
+
     def forward(
         self,
         input_ids: torch.Tensor,

@@ -1437,6 +1437,8 @@ class FlashCausalLM(Model):
                 num_kv_heads=self.num_kv_heads,
             )
 
+        self.fixed_cache_lengths = [128, 512, 1024, 2048, 4096]
+
         super().__init__(
             model_id=model_id,
             model=model,
@@ -1479,6 +1481,10 @@ class FlashCausalLM(Model):
             for _ in range(num_layers)
         ]
 
+    def get_padded_cache_len(self, seqlen):
+        padded_lengths = sorted(l for l in self.fixed_cache_lengths if l >= seqlen - 1)
+        return padded_lengths[0] if padded_lengths else None
+
     def tpu_graph_warmup(self, bs: int, max_s: int, max_bt: int):
         input_ids = torch.zeros(bs, dtype=torch.int32, device=self.device)
         position_ids = torch.zeros(bs, dtype=torch.int32, device=self.device)
@@ -1502,6 +1508,17 @@ class FlashCausalLM(Model):
             max_k=max_s,
         )
 
+        if not getattr(self.model, 'hybrid_mode_attention', False):
+            logger.info(f'{type(self.model).__name__} does not support hybrid mode attention')
+            self.fixed_cache_lengths = [max_s - 1]
+
+        warmup_cache_lengths = sorted(
+            l for l in self.fixed_cache_lengths if l < max_s - 1)
+        padded_length = self.get_padded_cache_len(max_s)
+        assert padded_length, f'Fixed cache lengths cannot handle max_s={max_s}'
+        warmup_cache_lengths.append(padded_length)
+        warmup_cache_lengths.reverse()
+
         # Run once outside to warmup
         # This is necessary because some modules like RoPE might
         # cache result.
@@ -1513,40 +1530,42 @@ class FlashCausalLM(Model):
             block_tables=block_tables,
             slots=slots,
             seqlen=seqlen,
-            max_s=max_s,
+            max_s=padded_length + 1,
             prefill_cache_indices=None,
             lm_head_indices=None,
         )
 
-        graph = torch_tpu.tpu.TPUGraph(keep_graph=True)
-        self.tpu_graphs[bs] = {
-            "input_ids": input_ids,
-            "position_ids": position_ids,
-            "kv_cache": self.kv_cache,
-            "block_tables": block_tables,
-            "slots": slots,
-            "input_lengths": input_lengths_tensor,
-            "cache_lengths": cache_lengths_tensor,
-            "graph": graph,
-        }
+        self.tpu_graphs[bs] = dict()
+        for cache_len in warmup_cache_lengths:
+            graph = torch_tpu.tpu.TPUGraph(keep_graph=True)
+            self.tpu_graphs[bs][cache_len] = {
+                "input_ids": input_ids,
+                "position_ids": position_ids,
+                "kv_cache": self.kv_cache,
+                "block_tables": block_tables,
+                "slots": slots,
+                "input_lengths": input_lengths_tensor,
+                "cache_lengths": cache_lengths_tensor,
+                "graph": graph,
+            }
 
-        torch_tpu.tpu.synchronize()
-        with torch_tpu.tpu.graph(graph):
-            logits, speculative_logits = self.model.forward(
-                input_ids=input_ids,
-                position_ids=position_ids,
-                cu_seqlen_prefill=None,
-                kv_cache=self.kv_cache,
-                block_tables=block_tables,
-                slots=slots,
-                seqlen=seqlen,
-                max_s=max_s,
-                prefill_cache_indices=None,
-                lm_head_indices=None,
-            )
-            self.tpu_graphs[bs]["logits"] = logits
-            self.tpu_graphs[bs]["speculative_logits"] = speculative_logits
-        torch_tpu.tpu.synchronize()
+            torch_tpu.tpu.synchronize()
+            with torch_tpu.tpu.graph(graph):
+                logits, speculative_logits = self.model.forward(
+                    input_ids=input_ids,
+                    position_ids=position_ids,
+                    cu_seqlen_prefill=None,
+                    kv_cache=self.kv_cache,
+                    block_tables=block_tables,
+                    slots=slots,
+                    seqlen=seqlen,
+                    max_s=cache_len + 1,
+                    prefill_cache_indices=None,
+                    lm_head_indices=None,
+                )
+                self.tpu_graphs[bs][cache_len]["logits"] = logits
+                self.tpu_graphs[bs][cache_len]["speculative_logits"] = speculative_logits
+            torch_tpu.tpu.synchronize()
 
     def cuda_graph_warmup(self, bs: int, max_s: int, max_bt: int):
         max_bs = max(self.cuda_graphs.keys()) if self.cuda_graphs else None
@@ -2040,10 +2059,11 @@ class FlashCausalLM(Model):
             max_s = min(self.max_past(), max_s)
 
         bs = input_ids.shape[0]
+        padded_cache_len = self.get_padded_cache_len(max_s)
         sorted_padded_bs = sorted([k for k in self.tpu_graphs.keys() if k >= bs])
-        if sorted_padded_bs:
+        if padded_cache_len and sorted_padded_bs:
             # Get associated cuda graph
-            tpu_graph = self.tpu_graphs[sorted_padded_bs[0]]
+            tpu_graph = self.tpu_graphs[sorted_padded_bs[0]][padded_cache_len]
         else:
             tpu_graph = None
 
