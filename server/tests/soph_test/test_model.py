@@ -325,7 +325,9 @@ class RequestChat(RequestGenerator):
     def gen_batch_pb(self, batch_size, input_length, max_new_tokens):
         test_text = self.__gen_test_questions(batch_size)
         test_text = [
-            self.model.tokenizer.apply_chat_template(text, tokenize=False)
+            self.model.tokenizer.apply_chat_template(
+                [{"role": "user", "content": text}],
+                tokenize=False, add_generation_prompt=True)
             for text in test_text
         ]
         return RequestGenerator._gen_pb_batch(
