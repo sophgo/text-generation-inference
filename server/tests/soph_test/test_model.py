@@ -430,6 +430,28 @@ class RequestVLChat(RequestGenerator):
             self.model.device,
         )
 
+def split_string_evenly(s: str, n: int) -> list[str]:
+    """
+    Splits a string `s` into `n` nearly equal parts.
+    Returns a list of strings.
+
+    Example:
+    split_string_evenly("abcdefghij", 3)
+    -> ['abcd', 'efg', 'hij']
+    """
+    if n <= 0:
+        raise ValueError("Number of parts must be greater than 0")
+    if n > len(s):
+        return list(s) + [""] * (n - len(s))  # pad with empty strings
+
+    k, m = divmod(len(s), n)  # k = base size, m = remainder
+    parts = []
+    start = 0
+    for i in range(n):
+        end = start + k + (1 if i < m else 0)
+        parts.append(s[start:end])
+        start = end
+    return parts
 
 class RequestGenerate(RequestGenerator):
     def __init__(self, model):
@@ -439,7 +461,7 @@ class RequestGenerate(RequestGenerator):
     def __gen_test_questions(self, batch_size):
         questions = []
         with open(GENERATE_DATASET_PATH, "r", encoding="utf-8") as f:
-            questions = [f.read()] * batch_size
+            questions = split_string_evenly(f.read(), batch_size)
         return questions
 
     def gen_batch_pb(self, batch_size, input_length, max_new_tokens):
