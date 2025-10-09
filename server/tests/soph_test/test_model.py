@@ -110,6 +110,13 @@ def parse_args():
         help="random seed for dataset selection.",
     )
 
+    parser.add_argument(
+        "--image-size",
+        type=str,
+        default=None,
+        help="Resize input image to specified size (e.g., 224x224, 448x448). If not set, use original image size."
+    )
+
     args = parser.parse_args()
 
     if args.mode == "chat" and "--input-length" in sys.argv:
@@ -348,12 +355,12 @@ class RequestChat(RequestGenerator):
 
 
 class RequestVLChat(RequestGenerator):
-    def __init__(self, model):
+    def __init__(self, model, image_size=None):
         super().__init__(model)
         self.model.tokenizer.truncation_side = "left"
 
     def __gen_test_questions(self, batch_size):
-        def prepare_image(img_pth):
+        def prepare_image(img_pth, image_size=None):
             if not os.path.exists(img_pth):
                 try:
                     import requests as rq
@@ -370,6 +377,18 @@ class RequestVLChat(RequestGenerator):
                     )
                 except Exception as e:
                     logger.error(f"Failed to download image: {e}")
+            if image_size:
+                try:
+                    from PIL import Image
+                    img = Image.open(img_pth)
+                    width, height = map(int, image_size.split('x'))
+                    img = img.resize((width, height), Image.Resampling.LANCZOS)
+                    img.save(img_pth)  # 覆盖原图
+                    logger.info(f"Image resized to {width}x{height}")
+                except ValueError:
+                    logger.warning(f"Invalid image size format: {image_size}. Using original image size.")
+                except Exception as e:
+                    logger.warning(f"Failed to resize image: {e}. Using original image size.")
 
         def get_pic(img_pth):
             with open(img_pth, "rb") as image_file:
@@ -500,9 +519,10 @@ class RequestGenerate(RequestGenerator):
 
 
 class TestModelRunner:
-    def __init__(self, model_id, dtype):
+    def __init__(self, model_id, dtype, image_size=None):
         self.model_id = model_id
         self.dtype = dtype
+        self.image_size = image_size
         self.model = get_model(
             model_id=self.model_id,
             lora_adapter_ids=[],
@@ -558,7 +578,7 @@ class TestModelRunner:
             self.model.device,
         )
         if self.is_vlm:
-            request_gen = RequestVLChat(self.model)
+            request_gen = RequestVLChat(self.model, self.image_size)
         elif mode == ReqMode.CHAT:
             request_gen = RequestChat(self.model)
         else:
@@ -664,7 +684,7 @@ if __name__ == "__main__":
     args = parse_args()
     random.seed(args.seed)
 
-    runner = TestModelRunner(args.model_id, args.dtype)
+    runner = TestModelRunner(args.model_id, args.dtype, args.image_size)
 
     batch = args.batch
     input_length = args.input_length
