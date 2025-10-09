@@ -15,6 +15,7 @@ from collections import defaultdict
 from enum import Enum
 import json
 from pathlib import Path
+import random
 
 from text_generation_server.models import Model, get_model
 from text_generation_server.models.globals import set_adapter_to_index, BLOCK_SIZE
@@ -39,8 +40,11 @@ logger.add(log_file, level=soph_config.SLOG_LEVEL)
 CHAT_DATASET_PATH = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "dataset", "questions.txt"
 )
+# GENERATE_DATASET_PATH = os.path.join(
+#     os.path.dirname(os.path.abspath(__file__)), "dataset", "wikipedia/llm_survey.txt"
+# )
 GENERATE_DATASET_PATH = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), "dataset", "wikipedia/llm_survey.txt"
+    os.path.dirname(os.path.abspath(__file__)), "dataset", "AndersenFairyTales", "Andersen_Fairy_Tales.txt"
 )
 
 
@@ -99,6 +103,13 @@ def parse_args():
         help="Save outputs to specified file in json format.",
     )
 
+    parser.add_argument(
+        "--seed",
+        type=int,
+        default=1000,
+        help="random seed for dataset selection.",
+    )
+
     args = parser.parse_args()
 
     if args.mode == "chat" and "--input-length" in sys.argv:
@@ -116,6 +127,7 @@ def collect_meta():
     from uuid import uuid4
     import traceback
     import torch_tpu
+    import subprocess
     from torch_tpu.utils.collect_env import (
         get_pretty_env_info,
         pretty_version_info,
@@ -458,14 +470,29 @@ class RequestGenerate(RequestGenerator):
         super().__init__(model)
         self.model.tokenizer.truncation_side = "right"
 
-    def __gen_test_questions(self, batch_size):
-        questions = []
-        with open(GENERATE_DATASET_PATH, "r", encoding="utf-8") as f:
-            questions = split_string_evenly(f.read(), batch_size)
+    def __gen_test_questions(self, batch_size, input_length):
+        questions = ["" for _ in range(batch_size)]
+        from dataset.AndersenFairyTales.AndersenFairyTales import DatasetAndersen
+        dataset = DatasetAndersen(GENERATE_DATASET_PATH)
+        contents = dataset.get_contents()
+        for b_idx in range(batch_size):
+            chas_select = random.choices(contents, k=len(contents))
+            for cha in chas_select:
+                questions[b_idx] += dataset.get_chapter(cha)
+                if (
+                    self.model.tokenizer(
+                        questions[b_idx],
+                        padding=False,
+                        truncation=False,
+                        return_tensors="pt",
+                    ).input_ids.shape[1]
+                    >= input_length
+                ):
+                    break
         return questions
 
     def gen_batch_pb(self, batch_size, input_length, max_new_tokens):
-        test_text = self.__gen_test_questions(batch_size)
+        test_text = self.__gen_test_questions(batch_size, input_length)
         return RequestGenerator._gen_pb_batch(
             self, test_text, input_length, max_new_tokens
         )
@@ -635,6 +662,7 @@ class TestModelRunner:
 
 if __name__ == "__main__":
     args = parse_args()
+    random.seed(args.seed)
 
     runner = TestModelRunner(args.model_id, args.dtype)
 
