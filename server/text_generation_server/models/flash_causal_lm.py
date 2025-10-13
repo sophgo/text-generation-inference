@@ -1512,6 +1512,7 @@ class FlashCausalLM(Model):
             logger.info(f'{type(self.model).__name__} does not support hybrid mode attention')
             self.fixed_cache_lengths = [max_s - 1]
         else:
+            self.fixed_cache_lengths = list()
             self.fixed_cache_lengths.append(128)
             if max_s > 128:
                 self.fixed_cache_lengths.append(512)
