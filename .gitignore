@@ -40,3 +40,9 @@ third-party/*
 *.log
 
 *profile.trace.json
+
+# Doc-related building files
+sophgo_docs/build_zh/
+sophgo_docs/source_zh/readme.rst
+sophgo_docs/source_zh/hg_quant.rst
+sophgo_docs/source_en/hg_quant.rst
