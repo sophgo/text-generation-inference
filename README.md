@@ -464,21 +464,37 @@ PYTORCH_TPU_ALLOCATOR=caching torchrun --nproc_per_node 8 --nnodes 1 server/test
 
 ### 服务启动
 
-服务启动时还需额外配置 decode 过程中要捕获的 batch size。
+服务启动时还需额外配置 decode 过程中要捕获的 batch size。以启动一个最大8路请求，最大4k输入，最长8k上下文的服务为例，可参考如下命令启动服务。
+各参数解释如下：
+CHIP_MAP为c2c topo顺序，可用`tpu-smi --opmode=topology`查看连接成环的芯片顺序（非X处表示两个chip间连通），启动服务前请查看实际顺序，注意chip个数要与`--num-shard`一致。
+TPU_GRAPHS为要捕获的batch size，TPU_GRAPHS的最大值请与`--max-batch-size`的值保持一致。
+DEFAULT_GENERATION_LENGTH控制 output tokens 被切分的大小，服务用于性能测试时建议与max-new-tokens保持一致。
+KVCACHE_BLOCKS为KVCACHE块的数量，当前请设置为 `--max-batch-total-tokens` 的1/16，并向上取整。
+`--max-batch-size`为模型同时推理时最大可支持的batch数，请与TPU_GRAPHS的最大值保持一致。
+`--max-input-tokens`为允许用户输入的最大长度，按token个数计算。
+`--max-total-tokens`为用户的 输入+输出 的最大长度，按token个数计算。
+`--max-batch-prefill-tokens`为prefill阶段最大支持的token数，性能测试时建议设为`--max-batch-size * --max-input-tokens`。
+`--max-batch-total-tokens`为模型推理时潜在的总token数量，性能测试时建议设为`--max-batch-size * --max-total-tokens`。
 
 ```shell
 docker run -v /data:/data -v /opt/:/opt/  \
     --env PYTORCH_TPU_ALLOCATOR=caching \
-    --env TPU_GRAPHS=1,4,8,16 \
+    --env TPU_GRAPHS=1,4,6,8 \
+    --DEFAULT_GENERATION_LENGTH 4096 \
+    --env CHIP_MAP=0,1,2,3,4,5,6,7 \
+    --env KVCACHE_BLOCKS=4096 \
     -v /dev:/dev \
     --privileged -td \
     -p 8080:80 \
     --entrypoint /usr/src/server/soph_entrypoint.sh \
-    --name tgi-deepseekv3-service soph_tgi:3.2.0-slim --model-id /data/DeepSeek-V3 --num-shard 8
+    --name tgi-deepseekv3-service soph_tgi:3.2.0-slim \
+    --model-id /data/DeepSeek-V3 --num-shard 8 --max-batch-size 8 \
+    --max-batch-prefill-tokens 32768 --max-batch-total-tokens 65536 \
+    --max-input-tokens 4096 --max-total-tokens 8192
 
 # 如手动启动则直接添加环境变量
-PYTORCH_TPU_ALLOCATOR=caching TPU_GRAPHS=1,4,8,16 /usr/src/server/soph_entrypoint.sh \
-    --model-id /data/DeepSeek-V3 --num-shard 8
+PYTORCH_TPU_ALLOCATOR=caching TPU_GRAPHS=1,4,6,8 /usr/src/server/soph_entrypoint.sh \
+    --model-id /data/DeepSeek-V3 --num-shard 8 --max-batch-size 8 --max-batch-prefill-tokens 32768 --max-batch-total-tokens 65536 --max-input-tokens 4096 --max-total-tokens 8192
 ```
 
 ### 注意

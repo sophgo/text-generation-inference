@@ -1437,7 +1437,7 @@ class FlashCausalLM(Model):
                 num_kv_heads=self.num_kv_heads,
             )
 
-        self.fixed_cache_lengths = [128, 512, 1024, 2048, 4096]
+        self.fixed_cache_lengths = list()
 
         super().__init__(
             model_id=model_id,
@@ -1511,6 +1511,16 @@ class FlashCausalLM(Model):
         if not getattr(self.model, 'hybrid_mode_attention', False):
             logger.info(f'{type(self.model).__name__} does not support hybrid mode attention')
             self.fixed_cache_lengths = [max_s - 1]
+        else:
+            self.fixed_cache_lengths.append(128)
+            if max_s > 128:
+                self.fixed_cache_lengths.append(512)
+            if max_s > 512:
+                self.fixed_cache_lengths.append(1024)
+            if max_s > 1024:
+                multiple = math.ceil(max_s / 2048) 
+                for idx in range(1, multiple + 1):
+                    self.fixed_cache_lengths.append(idx * 2048)
 
         warmup_cache_lengths = sorted(
             l for l in self.fixed_cache_lengths if l < max_s - 1)
