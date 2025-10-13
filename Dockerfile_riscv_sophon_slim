@@ -153,7 +153,7 @@ ENV PATH="/root/.cargo/bin:${PATH}"
 
 # Copy env with PyTorch installed
 COPY --from=pytorch-install /usr/src/.venv /usr/src/.venv
-ENV PYTHON_VERSION=3.11
+ENV PYTHON_VERSION=3.11.13
 
 RUN uv python install ${PYTHON_VERSION}
 ENV VIRTUAL_ENV=/usr/src/.venv/
