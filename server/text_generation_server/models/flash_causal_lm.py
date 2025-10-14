@@ -1519,7 +1519,7 @@ class FlashCausalLM(Model):
             if max_s > 512:
                 self.fixed_cache_lengths.append(1024)
             if max_s > 1024:
-                multiple = math.ceil(max_s / 2048) 
+                multiple = math.ceil(max_s / 2048)
                 for idx in range(1, multiple + 1):
                     self.fixed_cache_lengths.append(idx * 2048)
 
