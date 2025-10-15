@@ -153,7 +153,7 @@ if __name__ == "__main__":
             logger.warning(f"Case {case} already recorded, skip.")
             continue
         run_records.record(case)
-        batch = case["batch_size"]
+        batch = case["batch"]
         input_length = case["input_length"]
         max_new_tokens = case["max_new_tokens"]
         mode = ReqMode[case["mode"].upper()]
@@ -179,19 +179,19 @@ if __name__ == "__main__":
 cases example:
 [
     {
-        "batch_size": 1,
+        "batch": 1,
         "input_length": 5,
         "max_new_tokens": 5,
         "mode": "generate"
     },
     {
-        "batch_size": 2,
+        "batch": 2,
         "input_length": 10,
         "max_new_tokens": 10,
         "mode": "generate"
     },
     {
-        "batch_size": 3,
+        "batch": 3,
         "input_length": 15,
         "max_new_tokens": 15,
         "mode": "chat"
