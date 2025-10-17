@@ -7,6 +7,7 @@ from typing import List, Optional, DefaultDict
 from loguru import logger
 from typing import Dict
 from text_generation_server.pb.generate_pb2 import GrammarType
+from text_generation_server.utils.import_utils import SYSTEM
 
 from outlines.fsm.guide import RegexGuide
 
@@ -106,6 +107,9 @@ class HeterogeneousRepetitionPenaltyLogitsProcessor(LogitsProcessor):
         ).unsqueeze(1)
 
     def __call__(self, input_ids: torch.Tensor, scores: torch.Tensor) -> torch.Tensor:
+        if SYSTEM == "sophtpu":
+            if not input_ids.is_contiguous():
+                input_ids = input_ids.contiguous()
         score = torch.gather(scores, 1, input_ids)
 
         # if score < 0 then repetition penalty has to be multiplied to reduce the previous token probability
@@ -139,6 +143,9 @@ class FrequencyPenaltyLogitsProcessor(LogitsProcessor):
     def __call__(
         self, input_ids: torch.LongTensor, scores: torch.FloatTensor
     ) -> torch.FloatTensor:
+        if SYSTEM == "sophtpu":
+            if not input_ids.is_contiguous():
+                input_ids = input_ids.contiguous()
         score = torch.gather(scores, 1, input_ids)
         # if score < 0 then penalty has to be multiplied to reduce the previous token probability
         score = -torch.where(score < 0, score * self.penalty, score / self.penalty)
@@ -165,6 +172,9 @@ class HeterogeneousFrequencyPenaltyLogitsProcessor(LogitsProcessor):
         ).unsqueeze(1)
 
     def __call__(self, input_ids: torch.Tensor, scores: torch.Tensor) -> torch.Tensor:
+        if SYSTEM == "sophtpu":
+            if not input_ids.is_contiguous():
+                input_ids = input_ids.contiguous()
         batch_size, input_size = input_ids.size()
         vocab_size = scores.size(1)
 
@@ -257,9 +267,14 @@ class HeterogeneousTopPLogitsWarper(LogitsProcessor):
             probs[i] = probs[i].cumsum(dim=-1)
 
         # Remove tokens with cumulative top_p above the threshold (token with 0 are kept)
-        sorted_indices_to_remove = probs <= self.top_p_opposite
-        # Keep at least min_tokens_to_keep
-        sorted_indices_to_remove[..., -self.min_tokens_to_keep :] = 0
+        if SYSTEM == "sophtpu":
+            sorted_indices_to_remove = probs.cpu() <= self.top_p_opposite.cpu()
+            sorted_indices_to_remove[..., -self.min_tokens_to_keep :] = 0
+            sorted_indices_to_remove = sorted_indices_to_remove.to(input_ids.device)
+        else:
+            sorted_indices_to_remove = probs <= self.top_p_opposite
+            # Keep at least min_tokens_to_keep
+            sorted_indices_to_remove[..., -self.min_tokens_to_keep :] = 0
 
         # scatter sorted tensors to original indexing
         indices_to_remove = sorted_indices_to_remove.scatter(
@@ -400,7 +415,13 @@ class HeterogeneousTypicalLogitsWarper(LogitsProcessor):
         # calculate entropy
         normalized = torch.nn.functional.log_softmax(scores, dim=-1)
         p = torch.exp(normalized)
-        ent = -(normalized * p).nansum(-1, keepdim=True)
+        if SYSTEM == "sophtpu":
+            ent = -(normalized * p)
+            nan_mask = ent.isnan()
+            ent = torch.where(nan_mask, torch.zeros_like(ent), ent)
+            ent = ent.sum(-1, keepdim=True)
+        else:
+            ent = -(normalized * p).nansum(-1, keepdim=True)
 
         # shift and sort
         shifted_scores = torch.abs((-normalized) - ent)
@@ -412,7 +433,12 @@ class HeterogeneousTypicalLogitsWarper(LogitsProcessor):
             probs[i] = probs[i].cumsum(dim=-1)
 
         # Remove tokens with cumulative mass above the threshold
-        last_ind = (probs < self.mass_tensor).sum(dim=1)
+        if SYSTEM == "sophtpu":
+            # use bfloat16 to avoid overflow
+            last_ind = (probs < self.mass_tensor).to(torch.bfloat16).sum(dim=1)
+            last_ind = last_ind.to(torch.int32)
+        else:
+            last_ind = (probs < self.mass_tensor).sum(dim=1)
         last_ind[last_ind < 0] = 0
 
         if self.disabled_mask is not None:

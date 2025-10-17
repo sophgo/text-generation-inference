@@ -208,6 +208,11 @@ curl localhost:8080/v1/chat/completions \
     -H 'Content-Type: application/json'
 ```
 
+### 随机性参数
+
+[TGI API](https://huggingface.github.io/text-generation-inference/#/)的API请求中，有些随机性参数可以用来控制生成文本的多样性，目前的支持情况如下：
+`/v1/chat/completions`支持`frequency_penalty`, `presence_penalty`, `temperature`, `top_p`。
+`/v1/completions`支持`frequency_penalty`, `repetition_penalty`, `temperature`, `top_p`。
 
 ## 单测/性能测试
 
@@ -492,7 +497,10 @@ docker run -v /data:/data -v /opt/:/opt/  \
     --max-batch-prefill-tokens 32768 --max-batch-total-tokens 65536 \
     --max-input-tokens 4096 --max-total-tokens 8192
 
-# 如手动启动则直接添加环境变量
+# 如手动启动请先添加环境变量
+export CHIP_MAP=0,1,2,3,4,5,6,7
+export DEFAULT_GENERATION_LENGTH=4096
+export KVCACHE_BLOCKS=4096
 PYTORCH_TPU_ALLOCATOR=caching TPU_GRAPHS=1,4,6,8 /usr/src/server/soph_entrypoint.sh \
     --model-id /data/DeepSeek-V3 --num-shard 8 --max-batch-size 8 --max-batch-prefill-tokens 32768 --max-batch-total-tokens 65536 --max-input-tokens 4096 --max-total-tokens 8192
 ```
