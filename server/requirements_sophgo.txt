@@ -7,7 +7,7 @@ outlines==0.2.3
 setuptools
 accelerate==1.9.0
 
-torch==2.1.1+cpu
+# torch==2.8.0+cpu
 numpy<2
 pandas==2.2.3
 

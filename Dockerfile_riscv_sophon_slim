@@ -1,5 +1,5 @@
 # 使用 Ubuntu 22.04 作为基础镜像
-FROM ubuntu:22.04 AS rust-builder
+FROM ubuntu:24.04 AS rust-builder
 
 # 设置工作目录
 WORKDIR /usr/src
@@ -11,9 +11,9 @@ RUN apt-get update && \
     build-essential \
     pkg-config \
     libssl-dev \
-    python3.11 \
-    python3.11-dev \
-    python3.11-venv \
+    python3.12 \
+    python3.12-dev \
+    python3.12-venv \
     protobuf-compiler \
     g++ \
     make \
@@ -24,8 +24,8 @@ RUN apt-get update && \
     ca-certificates \
     git \
     gcc-riscv64-linux-gnu && \
-    update-alternatives --install /usr/bin/python3 python3 /usr/bin/python3.11 10 && \
-    update-alternatives --set python3 /usr/bin/python3.11
+    update-alternatives --install /usr/bin/python3 python3 /usr/bin/python3.12 10 && \
+    update-alternatives --set python3 /usr/bin/python3.12
     # patchelf  # 添加 patchelf 用于修复二进制文件
 
 # 安装 Rust
@@ -84,41 +84,41 @@ COPY launcher launcher
 RUN cargo build --profile release-opt --features "text-generation-router/riscv text-generation-router-v2/riscv text-generation-router-v3/riscv"
 
 # Python builder
-FROM ubuntu:22.04 AS pytorch-install
+# FROM ubuntu:22.04 AS pytorch-install
 
-WORKDIR /usr/src/
-USER root
+# WORKDIR /usr/src/
+# USER root
 
-# # NOTE: When updating PyTorch version, beware to remove `pip install nvidia-nccl-cu12==2.22.3` below in the Dockerfile. Context: https://github.com/huggingface/text-generation-inference/pull/2099
-ARG PYTORCH_VERSION=2.1
-ARG PYTHON_VERSION=3.11
+# # # NOTE: When updating PyTorch version, beware to remove `pip install nvidia-nccl-cu12==2.22.3` below in the Dockerfile. Context: https://github.com/huggingface/text-generation-inference/pull/2099
+# ARG PYTORCH_VERSION=2.1
+# ARG PYTHON_VERSION=3.12
 
-# Keep in sync with `server/pyproject.toml
-# Automatically set by buildx
-ARG TARGETPLATFORM
+# # Keep in sync with `server/pyproject.toml
+# # Automatically set by buildx
+# ARG TARGETPLATFORM
 
-RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        build-essential \
-        ca-certificates \
-        ccache \
-        curl \
-        git \
-        python3-dev python3-setuptools \
-        python3-pip \
-        python${PYTHON_VERSION} python${PYTHON_VERSION}-venv && \
-    rm -rf /var/lib/apt/lists/*
+# RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+#         build-essential \
+#         ca-certificates \
+#         ccache \
+#         curl \
+#         git \
+#         python3-dev python3-setuptools \
+#         python3-pip \
+#         python${PYTHON_VERSION} python${PYTHON_VERSION}-venv && \
+#     rm -rf /var/lib/apt/lists/*
 
-RUN curl -LsSf https://astral.sh/uv/install.sh | sh
-ENV PATH="$PATH:/root/.local/bin"
-RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-ENV PATH="/root/.cargo/bin:${PATH}"
+# RUN curl -LsSf https://astral.sh/uv/install.sh | sh
+# ENV PATH="$PATH:/root/.local/bin"
+# RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+# ENV PATH="/root/.cargo/bin:${PATH}"
 
-RUN uv venv -p python3.11.13 /usr/src/.venv
+# RUN uv venv -p python3.12.3 /usr/src/.venv
 
-ENV PATH="$PATH:/usr/src/.venv/bin/"
-RUN uv python install ${PYTHON_VERSION}
-RUN uv pip install pip setuptools packaging
-ENV VIRTUAL_ENV=/usr/src/.venv/
+# ENV PATH="$PATH:/usr/src/.venv/bin/"
+# RUN uv python install ${PYTHON_VERSION}
+# RUN uv pip install pip setuptools packaging
+# ENV VIRTUAL_ENV=/usr/src/.venv/
 
 FROM ubuntu:24.04 AS base
 
@@ -139,6 +139,11 @@ RUN sed -i 's/archive.ubuntu.com/mirrors.tuna.tsinghua.edu.cn/g' /etc/apt/source
         g++ \
         protobuf-compiler \
         libprotobuf-dev \
+        python3-dev \
+        python3-setuptools \
+        python3-pip \
+        python3.12 \
+        python3.12-venv \
         && rm -rf /var/lib/apt/lists/*
 
 ARG PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
@@ -152,10 +157,11 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
 ENV PATH="/root/.cargo/bin:${PATH}"
 
 # Copy env with PyTorch installed
-COPY --from=pytorch-install /usr/src/.venv /usr/src/.venv
-ENV PYTHON_VERSION=3.11.13
+# COPY --from=pytorch-install /usr/src/.venv /usr/src/.venv
+ENV PYTHON_VERSION=3.12.3
+RUN uv venv -p python3.12.3 /usr/src/.venv
 
-RUN uv python install ${PYTHON_VERSION}
+# RUN uv python install ${PYTHON_VERSION}
 ENV VIRTUAL_ENV=/usr/src/.venv/
 ENV PATH="$PATH:/usr/src/.venv/bin/"
 
@@ -203,19 +209,19 @@ COPY third-party/ld-linux-riscv* /lib/
 
 RUN cd third-party \
  && tar -xzvf torch-tpu*.tar.gz \
- && uv pip install ./dist/torch_tpu*_riscv64.whl ./torch-2.1*_riscv64.whl \
+ && uv pip install ./dist/torch_tpu*_riscv64.whl ./torch-2.8*_riscv64.whl \
  && rm -rf *
-ENV LD_LIBRARY_PATH=/usr/src/.venv/lib/python3.11/site-packages/torch/lib 
+ENV LD_LIBRARY_PATH=/usr/src/.venv/lib/python3.12/site-packages/torch/lib 
 
 # Install text-generation-server & depends
 RUN cd server \
     && uv pip install -r requirements_sophgo_riscv.txt --no-cache-dir --index-url ${PIP_INDEX_URL} \
     && uv pip install -e . --no-cache-dir --index-url ${PIP_INDEX_URL}
 
-COPY --from=builder /lib/riscv64-linux-gnu/libpython3.11.so.1.0 /lib/riscv64-linux-gnu/
-COPY --from=builder /usr/lib/python3.11 /usr/lib/python3.11
+COPY --from=builder /lib/riscv64-linux-gnu/libpython3.12.so.1.0 /lib/riscv64-linux-gnu/
+COPY --from=builder /usr/lib/python3.12 /usr/lib/python3.12
 
-ENV PYTHONPATH=${PYTHONPATH}:${VIRTUAL_ENV}/lib/python3.11/site-packages/
+ENV PYTHONPATH=${PYTHONPATH}:${VIRTUAL_ENV}/lib/python3.12/site-packages/
 
 RUN chmod +x server/soph_entrypoint.sh
 ENTRYPOINT ["./server/soph_entrypoint.sh"]
