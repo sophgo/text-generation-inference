@@ -1,3 +1,4 @@
+import os
 import re
 from typing import List, Optional, Tuple, Set, Union
 
@@ -19,8 +20,11 @@ from text_generation_server.utils.logits_process import (
 )
 from text_generation_server.utils.watermark import WatermarkLogitsProcessor
 from transformers import PreTrainedTokenizerBase, RepetitionPenaltyLogitsProcessor
+from text_generation_server.utils.import_utils import SYSTEM
 
 import soph_config
+RANK = int(os.getenv("RANK", "0"))
+WORLD_SIZE = int(os.getenv("WORLD_SIZE", "1"))
 from loguru import logger
 
 class NextTokenChooser:
@@ -253,12 +257,9 @@ class HeterogeneousNextTokenChooser:
     ):
         from loguru import logger
         # we does not support temperature, top_k, top_p and typical_p now
-        logger.warning(f'We do not support parameters \'temperature\', \'top_k\', \'top_p\' and \'typical_p\' currently. All will be reset!')
-        temperature = [1.0 for _ in range(len(temperature))]
+        logger.warning(f'We do not support parameters \'top_k\' and \'typical_p\' currently. All will be reset!')
         top_k = [0 for _ in range(len(top_k))]
-        top_p = [1.0 for _ in range(len(top_p))]
         typical_p = [1.0 for _ in range(len(typical_p))]
-        do_sample = [False for _ in range(len(do_sample))]
 
         warpers = []
 
@@ -345,8 +346,6 @@ class HeterogeneousNextTokenChooser:
         speculative_scores: Optional[torch.Tensor] = None,
         verbose=False,
     ):
-        # logger.info(f'input_ids shape: {input_ids.shape}, value: {input_ids.cpu()}')
-        # logger.info(f'scores shape: {scores.shape}, value: {scores.cpu()}')
         if speculated_ids is not None:
             B = scores.shape[0] // (speculated_ids.shape[1] + 1)
             S = speculated_ids.shape[1] + 1
@@ -356,11 +355,11 @@ class HeterogeneousNextTokenChooser:
             S = 1
             scores = scores.view(B, S, -1)
         if self.next_ids is None or B != self.next_ids.shape[0] or S != self.next_ids.shape[1]:
-            self.next_ids = torch.zeros((B, S), device=scores.device, dtype=torch.long if scores.device.type != 'tpu' else torch.int32)
+            self.next_ids = torch.zeros((B, S), device=scores.device, dtype=torch.long if SYSTEM != "sophtpu" else torch.int32)
         next_ids = self.next_ids
 
         for j in range(S):
-            _scores = scores[:, j]
+            _scores = scores[:, j].contiguous()
             if self.watermark_processor is not None:
                 _scores = self.watermark_processor(input_ids, _scores)
             if self.repetition_processor is not None:
@@ -375,9 +374,8 @@ class HeterogeneousNextTokenChooser:
             scores[:, j] = _scores
             next_ids[:, j] = _next_ids
         next_ids = next_ids.view(B * S)
-        # allscores = scores.view(B * S, -1)
-        # alllogprobs = torch.log_softmax(allscores, -1)
-        alllogprobs = None
+        allscores = scores.view(B * S, -1)
+        alllogprobs = torch.log_softmax(allscores, -1)
 
         if speculated_ids is not None:
             accepted_ids = []
@@ -413,14 +411,13 @@ class HeterogeneousNextTokenChooser:
             if self.accepted_ids is None or self.accepted_ids.shape[0] != next_ids.shape[0]:
                 self.accepted_ids = torch.ones_like(next_ids)
             accepted_ids = self.accepted_ids
-        #     logprobs = alllogprobs
+            logprobs = alllogprobs
 
         # if next_ids.dtype != torch.int64:
         #     next_ids = next_ids.type(torch.int64)
         if soph_config.DEBUG_MODE:
             next_ids = torch.zeros_like(next_ids, device='cpu').to(next_ids.device)
-        # next_logprobs = torch.gather(logprobs.cpu(), 1, next_ids.cpu().view(-1, 1)).view(-1).to(next_ids.device)
-        next_logprobs = None
+        next_logprobs = torch.gather(logprobs, 1, next_ids.view(-1, 1)).view(-1)
 
         if speculate > 0:
             if speculative_scores is not None:
@@ -529,7 +526,10 @@ class HeterogeneousNextTokenChooser:
 
 class Sampling:
     def __init__(self, seed: int, device: str = "cpu"):
-        self.generator = torch.Generator(device)
+        if SYSTEM == "sophtpu":
+            self.generator = torch.Generator(torch.device("cpu"))
+        else:
+            self.generator = torch.Generator(device)
         self.generator.manual_seed(seed)
         self.seed = seed
 
@@ -537,8 +537,21 @@ class Sampling:
         probs = torch.nn.functional.softmax(logits, -1)
         # Avoid GPU<->CPU sync done by torch multinomial
         # See: https://github.com/pytorch/pytorch/blob/925a3788ec5c06db62ca732a0e9425a26a00916f/aten/src/ATen/native/Distributions.cpp#L631-L637
-        q = torch.empty_like(probs).exponential_(1, generator=self.generator)
-        return probs.div_(q).argmax()
+        if SYSTEM == "sophtpu":
+            # TPU don't support exponential_ now.
+            probs_size = probs.size()
+            probs_dtype = probs.dtype
+            probs_layout = probs.layout
+            # create q on generator.device directly, avoid tpu to cpu
+            q = torch.zeros(probs_size, dtype=probs_dtype, layout=probs_layout, device=self.generator.device if RANK==0 else probs.device)
+            if RANK == 0:
+                q = q.exponential_(1, generator=self.generator)
+                q = q.to(probs.device)
+            if WORLD_SIZE > 1:
+                torch.distributed.broadcast(q, src=0)
+        else:
+            q = torch.empty_like(probs).exponential_(1, generator=self.generator)
+        return probs.div_(q).argmax(dim=-1)
 
 
 class Greedy:
@@ -565,11 +578,13 @@ class HeterogeneousSampling:
         self.greedy = Greedy()
 
     def __call__(self, logits):
-        out = torch.empty(logits.shape[0], dtype=torch.int64, device=logits.device)
+        if SYSTEM == "sophtpu":
+            out = torch.zeros(logits.shape[0], dtype=torch.int32, device=logits.device)
+        else:
+            out = torch.empty(logits.shape[0], dtype=torch.int64, device=logits.device)
         if self.greedy_indices:
             # Computing for all indices is faster than slicing
             torch.argmax(logits, -1, out=out)
-
         for i, sampling in self.sampling_mapping.items():
             out[i] = sampling(logits[i])
         return out
@@ -586,7 +601,6 @@ class HeterogeneousSampling:
         self.greedy_indices = new_greedy_indices
         self.sampling_mapping = new_sampling_mapping
         return self
-
 
 def batch_top_tokens(
     top_n_tokens: List[int],

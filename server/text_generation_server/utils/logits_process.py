@@ -1,5 +1,6 @@
 from functools import lru_cache
 import math
+import os
 import time
 import torch
 from typing import List, Optional, DefaultDict
@@ -21,6 +22,9 @@ from transformers import (
 )
 
 mempool = torch.cuda.graph_pool_handle() if torch.cuda.is_available() else None
+
+RANK = int(os.getenv("RANK", "0"))
+WORLD_SIZE = int(os.getenv("WORLD_SIZE", "1"))
 
 
 class StaticWarper:
@@ -260,28 +264,51 @@ class HeterogeneousTopPLogitsWarper(LogitsProcessor):
         self.min_tokens_to_keep = min_tokens_to_keep
 
     def __call__(self, input_ids: torch.Tensor, scores: torch.Tensor) -> torch.Tensor:
-        sorted_logits, sorted_indices = torch.sort(scores, descending=False)
-        probs = sorted_logits.softmax(dim=-1)
-        # This is way faster for some reason
-        for i in range(probs.shape[0]):
-            probs[i] = probs[i].cumsum(dim=-1)
+        # sort, cumsum, torch.le execute on cpu rank0 now
+        if SYSTEM == "sophtpu" and RANK == 0:
+            scores_on_tpu = scores
+            scores = scores.to(torch.float32).cpu()
+            top_p_opposite_on_tpu = self.top_p_opposite
+            self.top_p_opposite = self.top_p_opposite.to(torch.float32).cpu()
 
-        # Remove tokens with cumulative top_p above the threshold (token with 0 are kept)
-        if SYSTEM == "sophtpu":
-            sorted_indices_to_remove = probs.cpu() <= self.top_p_opposite.cpu()
-            sorted_indices_to_remove[..., -self.min_tokens_to_keep :] = 0
-            sorted_indices_to_remove = sorted_indices_to_remove.to(input_ids.device)
-        else:
+        if SYSTEM != "sophtpu" or RANK == 0:
+            sorted_logits, sorted_indices = torch.sort(scores, descending=False)
+            probs = sorted_logits.softmax(dim=-1)
+            # This is way faster for some reason
+            for i in range(probs.shape[0]):
+                probs[i] = probs[i].cumsum(dim=-1)
+
+            # Remove tokens with cumulative top_p above the threshold (token with 0 are kept)
             sorted_indices_to_remove = probs <= self.top_p_opposite
+
+        if SYSTEM == "sophtpu" and RANK == 0:
+            # scores and self.top_p_opposite are reassigned to tensors on tpu
+            scores = scores_on_tpu
+            self.top_p_opposite = top_p_opposite_on_tpu
+            sorted_indices = sorted_indices.to(scores.device).to(torch.int32)
+            # mv this var to tpu, for mask and scatter
+            sorted_indices_to_remove = sorted_indices_to_remove.to(scores.device)
+
+        if SYSTEM != "sophtpu" or RANK == 0:
             # Keep at least min_tokens_to_keep
             sorted_indices_to_remove[..., -self.min_tokens_to_keep :] = 0
 
-        # scatter sorted tensors to original indexing
-        indices_to_remove = sorted_indices_to_remove.scatter(
-            1, sorted_indices, sorted_indices_to_remove
-        )
-        warped_scores = scores.masked_fill_(indices_to_remove, self.filter_value)
+            # scatter sorted tensors to original indexing
+            indices_to_remove = sorted_indices_to_remove.scatter(
+                1, sorted_indices, sorted_indices_to_remove
+            )
 
+        if SYSTEM == "sophtpu":
+            # -math.inf cause tpu fault
+            self.filter_value = torch.finfo(scores.dtype).min
+
+        if SYSTEM == "sophtpu" and RANK != 0:
+            warped_scores = scores
+        else:
+            warped_scores = scores.masked_fill_(indices_to_remove, self.filter_value)
+
+        if SYSTEM == "sophtpu" and WORLD_SIZE > 1:
+            torch.distributed.broadcast(warped_scores, src=0)
         return warped_scores
 
     def filter(self, indices):

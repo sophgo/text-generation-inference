@@ -2437,12 +2437,12 @@ class FlashCausalLM(Model):
             )
 
         # GPU <-> CPU sync
-        # next_token_logprobs = next_token_logprobs.tolist()
         #t1 = time.time_ns()
         # accepted_ids = accepted_ids.cpu()
         #t2 = time.time_ns()
         #print(f"t2 - t1 = {(t2 - t1)/1e6} ms")
         # batch.input_lengths_tensor += accepted_ids
+        next_token_logprobs = next_token_logprobs.tolist()
         next_token_ids = next_input_ids.tolist()
         accepted_ids = accepted_ids.tolist()
 
@@ -2632,10 +2632,9 @@ class FlashCausalLM(Model):
                         current_stopped = False
                 stopped = stopped and current_stopped
                 _next_token_ids = next_token_ids[index : index + n_accepted_ids - left]
-                # _next_token_logprobs = next_token_logprobs[
-                #     index : index + n_accepted_ids - left
-                # ]
-                _next_token_logprobs = [0]*(n_accepted_ids - left)
+                _next_token_logprobs = next_token_logprobs[
+                    index : index + n_accepted_ids - left
+                ]
 
                 # Shard generations
                 # All generations will be appended in the rust sharded client

@@ -213,6 +213,26 @@ curl localhost:8080/v1/chat/completions \
 [TGI API](https://huggingface.github.io/text-generation-inference/#/)的API请求中，有些随机性参数可以用来控制生成文本的多样性，目前的支持情况如下：
 `/v1/chat/completions`支持`frequency_penalty`, `presence_penalty`, `temperature`, `top_p`。
 `/v1/completions`支持`frequency_penalty`, `repetition_penalty`, `temperature`, `top_p`。
+以`/v1/chat/completions`为例，参考请求可为：
+```shell
+curl http://localhost:18092/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{
+    "max_tokens": 50,
+    "messages": [
+      {
+        "role": "user",
+        "content": "What is Deep Learning?"
+      }
+    ],
+    "model": "DeepSeek-V3",
+    "top_p": 0.8,
+    "temperature": 0.35,
+    "frequency_penalty": 1.1,
+    "presence_penalty": 1.1,
+    "stream": true
+  }'
+```
 
 ## 单测/性能测试
 
