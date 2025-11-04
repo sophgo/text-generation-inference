@@ -225,6 +225,111 @@ class SophLlamaRMSNorm(nn.Module):
 def get_linear_weight(weights, prefix):
     return weights.get_tensor(f"{prefix}.weight"), weights.get_tensor(f"{prefix}.weight_scale_inv")
 
+
+class Indexer(torch.nn.Module):
+    def __init__(self, prefix, config, weights):
+        super().__init__()
+        self.process_group = weights.process_group
+        self.hidden_size = config.hidden_size
+        self.q_lora_rank = config.q_lora_rank
+        self.rope_head_dim = config.qk_rope_head_dim
+        self.num_heads = config.index_n_heads
+        self.head_dim = config.index_head_dim
+        self.topk = config.index_topk
+        self.softmax_scale = self.head_dim**-0.5
+
+        self.k_norm = torch.nn.LayerNorm.load(
+            f"{prefix}.k_norm", weights, eps=1e-6
+        )
+        self.rotary_emb = PositionRotaryEmbedding.static(
+            config=config,
+            dim=self.rope_head_dim,
+            base=config.rope_theta,
+            device=weights.device,
+        )
+
+        # load weight block size
+        self.weight_block_size = config.quantization_config["weight_block_size"]
+        assert self.weight_block_size[0] == self.weight_block_size[1]
+        self.weight_block_size = self.weight_block_size[0]
+
+        # load wq_b, wk, weights_proj
+        self.wq_b = get_linear_weight(weights, f"{prefix}.wq_b")
+        self.wk = get_linear_weight(weights, f"{prefix}.wk")
+        self.weights_proj = weights.get_tensor(f"{prefix}.weights_proj.weight")
+
+        # ---buffer--
+        self.max_seq_len = 0
+        self.max_cache_size = 18432
+        self.k_cache = None
+
+
+    def forward(
+        self,
+        hidden_states,
+        cos,
+        sin,
+        qr,
+        cu_seqlen_prefill,
+        input_lengths,
+        cache_lengths,
+        indexer_buffer
+    ):
+        batch = input_lengths.shape[0]
+        seqlen = qr.shape[0]
+        if self.k_cache is None:
+            self.k_cache = torch.empty((batch, self.max_cache_size, self.head_dim), device=hidden_states.device, dtype=hidden_states.dtype)
+
+        q = indexer_buffer["q"]
+        k_cur = indexer_buffer["k"]
+        w = indexer_buffer["w"]
+        q_pe = indexer_buffer["q_pe"]
+        k_pe = indexer_buffer["k_pe"]
+        topk_indices = indexer_buffer["topk_indices"]
+
+        # project q & k
+        torch.ops.my_ops.mm_w8a16_dq_forward(qr, *self.wq_b, q, self.weight_block_size)
+        q = q.view(-1, self.num_heads, self.head_dim)
+        q_pe.copy_(q[..., :self.rope_head_dim])
+
+        torch.ops.my_ops.mm_w8a16_dq_forward(hidden_states, *self.wk, k_cur, self.weight_block_size)
+        k_n = self.k_norm(k_cur)
+        k_pe.copy_(k_n[..., :self.rope_head_dim])
+
+        # RoPE
+        q_pe, k_pe = apply_rotary_pos_emb(q_pe, k_pe.unsqueeze(1), cos, sin)
+        q[..., :self.rope_head_dim].copy_(q_pe)
+        k_cur[..., :self.rope_head_dim].copy_(k_pe.squeeze(1))
+
+        # Hdt
+        torch.ops.my_ops.Hdt_forward(q, q, self.softmax_scale)
+        torch.ops.my_ops.Hdt_forward(k_cur, k_cur, self.softmax_scale)
+
+        # w = x * weights_proj
+        torch.matmul(hidden_states, self.weights_proj.T, out=w)
+        w.mul_(self.num_heads ** -0.5)
+        w.mul_(self.softmax_scale) #(S, H)
+
+        # compute topk indices for each batch
+        torch.ops.my_ops.fused_topk_indices(
+            topk_indices,
+            q,
+            k_cur,
+            w,
+            self.k_cache,
+            input_lengths,
+            cache_lengths,
+            self.topk,
+            self.num_heads,
+            self.head_dim,
+            self.max_cache_size,
+            self.softmax_scale,
+            0 if cu_seqlen_prefill is not None else 1
+        )
+
+        return topk_indices
+
+
 class DeepseekV3Attention(torch.nn.Module):
     def __init__(
         self,
@@ -316,6 +421,9 @@ class DeepseekV3Attention(torch.nn.Module):
         else:
             self.max_cache_size = soph_config.CONTEXT_LEN + soph_config.DECODE_TOKEN_LEN + int(os.getenv("chat_token_num", "0"))
 
+        self.indexer = None
+        if config.architectures[0] == 'DeepseekV32ForCausalLM':
+            self.indexer = Indexer(f"{prefix}.indexer", config=config, weights=weights)
         self.kv_cache = None
         self.pe_cache = None
         self.use_paged_kv_cache = True
@@ -335,6 +443,7 @@ class DeepseekV3Attention(torch.nn.Module):
         max_s: int,
         mask,
         attention_output,
+        indexer_buffer
     ):
         batch = input_lengths.shape[0]
         if self.kv_cache is None and self.use_paged_kv_cache == False:
@@ -382,6 +491,19 @@ class DeepseekV3Attention(torch.nn.Module):
         is_prefill = cu_seqlen_prefill is not None
         generate_token = 1 if is_prefill else input_lengths[0]
 
+        topk_indices = None
+        if self.indexer is not None:
+            topk_indices = self.indexer(
+                hidden_states,
+                cos,
+                sin,
+                query,
+                cu_seqlen_prefill,
+                input_lengths,
+                cache_lengths,
+                indexer_buffer
+            )
+
         if self.use_paged_kv_cache == False:
             torch.ops.my_ops.latent_attention_fp8(
                 attention_output["attn_out"],
@@ -411,7 +533,7 @@ class DeepseekV3Attention(torch.nn.Module):
                 self.kv_cache.shape[1],
                 self.softmax_scale,
                 0 if is_prefill else 1)
-        else:
+        elif self.indexer is None:
             torch.ops.my_ops.paged_latent_attention_fp8(
                 attention_output["attn_out"],
                 query,
@@ -431,6 +553,7 @@ class DeepseekV3Attention(torch.nn.Module):
                 mask,
                 input_lengths,
                 cache_lengths,
+                topk_indices,
                 self.num_heads,
 		        generate_token,
                 self.q_lora_rank,
@@ -442,6 +565,43 @@ class DeepseekV3Attention(torch.nn.Module):
                 self.weight_block_size,
                 block_tables.shape[1],
                 kv_cache.key.shape[1],
+                topk_indices.shape[1],
+                self.softmax_scale,
+                2 if is_prefill else 3)
+        else:
+            torch.ops.my_ops.paged_sparse_attention_fp8(
+                attention_output["attn_out"],
+                query,
+                normed_lkv_nope,
+                key_pe,
+                self.q_b_weight.weight,
+                self.kv_b_weight.weight,
+                kv_cache.key,
+                kv_cache.value,
+                cos,
+                sin,
+                self.q_b_weight.weight_scale,
+                self.kv_b_weight.weight_scale,
+                block_tables,
+                slots if cu_seqlen_prefill is None else block_tables,
+                kvu,
+                mask,
+                input_lengths,
+                cache_lengths,
+                topk_indices,
+                # indexer_buffer["indices_mask_buffer"],
+                self.num_heads,
+		        generate_token,
+                self.q_lora_rank,
+                self.kv_lora_rank,
+                self.qk_nope_head_dim,
+                self.qk_rope_head_dim,
+                self.value_head_size,
+                max_s,
+                self.weight_block_size,
+                block_tables.shape[1],
+                kv_cache.key.shape[1],
+                topk_indices.shape[1],
                 self.softmax_scale,
                 2 if is_prefill else 3)
 
@@ -721,6 +881,7 @@ class DeepseekV3Layer(nn.Module):
         attn_buffer,
         rms_buffer,
         mlp_buffer,
+        indexer_buffer,
         gathered_experts_out_buf: torch.Tensor,
         shared_expert_out_buf: torch.Tensor,
         is_graph_mode,
@@ -745,6 +906,7 @@ class DeepseekV3Layer(nn.Module):
             max_s,
             mask,
             attn_buffer,
+            indexer_buffer
         )
         #t.end()
         is_prefill = cu_seqlen_prefill is not None
@@ -809,6 +971,13 @@ class DeepseekV3Model(torch.nn.Module):
         self.qk_nope_head_dim = config.qk_nope_head_dim
 
         self.qk_rope_head_dim = config.qk_rope_head_dim
+        self.index_n_heads = None
+        self.index_head_dim = None
+        self.index_topk = None
+        if config.architectures[0] == 'DeepseekV32ForCausalLM':
+            self.index_n_heads = config.index_n_heads
+            self.index_head_dim = config.index_head_dim
+            self.index_topk = config.index_topk
         self.rotary_emb = PositionRotaryEmbedding.static(
             config=config,
             dim=self.qk_rope_head_dim,
@@ -819,6 +988,7 @@ class DeepseekV3Model(torch.nn.Module):
         self.mlp_buffer  = None
         self.attn_buffer = None
         self.rms_buffer  = None
+        self.indexer_buffer = None
 
     def forward(
         self,
@@ -851,6 +1021,16 @@ class DeepseekV3Model(torch.nn.Module):
             self.attn_buffer["lkv"] = hidden_states.new_empty((seqlen, self.kv_lora_rank + self.qk_rope_head_dim))
             self.attn_buffer["key_pe"] = hidden_states.new_empty((seqlen, self.qk_rope_head_dim))
 
+            if self.index_head_dim is not None:
+                self.indexer_buffer = {}
+                self.indexer_buffer["q"] = hidden_states.new_empty((seqlen, self.index_n_heads*self.index_head_dim))
+                self.indexer_buffer["k"] = hidden_states.new_empty((seqlen, self.index_head_dim))
+                self.indexer_buffer["w"] = hidden_states.new_empty((seqlen, self.index_n_heads))
+                self.indexer_buffer["q_pe"] = hidden_states.new_empty((seqlen, self.index_n_heads, self.qk_rope_head_dim))
+                self.indexer_buffer["k_pe"] = hidden_states.new_empty((seqlen, self.qk_rope_head_dim))
+                self.indexer_buffer["topk_indices"] = torch.full((seqlen, self.index_topk), -1, dtype=torch.int32, device=hidden_states.device)
+                self.indexer_buffer["indices_mask_buffer"] = hidden_states.new_empty((max_s, max_s), dtype=torch.int32)
+
             self.mlp_buffer = torch.empty_like(hidden_states)
             self.gathered_experts_out_buf = torch.empty(
                 hidden_states.size(0),
@@ -862,6 +1042,7 @@ class DeepseekV3Model(torch.nn.Module):
         mlp_buffer = self.mlp_buffer
         rms_buffer = self.rms_buffer
         attn_buffer = self.attn_buffer
+        indexer_buffer = self.indexer_buffer
 
         # Get rotary cos and sin for this forward
         # Avoid to index in each layer
@@ -901,6 +1082,7 @@ class DeepseekV3Model(torch.nn.Module):
                 attn_buffer,
                 rms_buffer,
                 mlp_buffer,
+                indexer_buffer,
                 self.gathered_experts_out_buf,
                 self.shared_expert_out_buf,
                 is_graph_mode,

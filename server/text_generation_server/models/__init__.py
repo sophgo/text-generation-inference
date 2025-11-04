@@ -258,6 +258,11 @@ class ModelType(enum.Enum):
         "name": "Deepseek V3",
         "url": "https://huggingface.co/deepseek-ai/DeepSeek-V3",
     }
+    DEEPSEEK_V32 = {
+        "type": "deepseek_v32",
+        "name": "Deepseek V3.2",
+        "url": "https://huggingface.co/deepseek-ai/DeepSeek-V3.2-Exp",
+    }
     IDEFICS2 = {
         "type": "idefics2",
         "name": "Idefics 2",
@@ -721,7 +726,7 @@ def get_model(
             f"The backend {SYSTEM} does not support sliding window attention that is used by the model type {model_type}. To use this model nonetheless with the {SYSTEM} backend, please launch TGI with the argument `--max-input-tokens` smaller than sliding_window={sliding_window} (got here max_input_tokens={max_input_tokens})."
         )
 
-    if SYSTEM == 'sophtpu' and quantize and model_type != DEEPSEEK_V3:
+    if SYSTEM == 'sophtpu' and quantize and model_type not in (DEEPSEEK_V3, DEEPSEEK_V32):
         reorder_id = weight_reorder(model_id, quantize, dtype)
         if reorder_id:
             model_id = reorder_id
@@ -760,7 +765,7 @@ def get_model(
                 dtype=dtype,
                 trust_remote_code=trust_remote_code,
             )
-    elif model_type == DEEPSEEK_V3:
+    elif model_type in (DEEPSEEK_V3, DEEPSEEK_V32):
         if FLASH_ATTENTION or SYSTEM == 'sophtpu':
             head_size = max(
                 config_dict.get("qk_nope_dim", 128)
