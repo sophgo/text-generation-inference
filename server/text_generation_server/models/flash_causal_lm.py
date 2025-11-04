@@ -1350,6 +1350,12 @@ class FlashCausalLM(Model):
 
         torch.distributed.barrier(group=self.process_group)
 
+        if SYSTEM == "sophtpu":
+            # In cache mode, a large amount of memory fragmentation may occur during load_model,
+            # leading to kvcache allocation failures.
+            # Cache mode is disabled during load_model process, and this only causes a negligible
+            # performance impact during model initialization.
+            torch.tpu.stop_cache()
         if soph_config.USE_DUMMY_DATA:
             assert False and "Not implememted yet."
         else:
@@ -1366,6 +1372,10 @@ class FlashCausalLM(Model):
 
         prefix = ""
         model = model_class(prefix, config, weights)
+        if SYSTEM == "sophtpu":
+            torch.tpu.synchronize()
+            torch.tpu.empty_cache()
+            torch.tpu.start_cache()
         if soph_config.TENSOR_DUMP:
             model.apply(lambda x: x.register_forward_hook(tensor_dump_output_hook))
             model.apply(lambda x: x.register_forward_pre_hook(tensor_dump_input_hook))
