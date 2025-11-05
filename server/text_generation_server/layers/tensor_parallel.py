@@ -88,10 +88,9 @@ class TensorParallelHead(SuperLayer):
                 local_out = input.new_empty(1, out_dim)
                 gather_input = local_out
             elif SYSTEM == 'sophtpu':
-                if self.gather_input is None or self.gather_input.shape[0] != input.shape[0]:
-                    self.gather_input = input.new_empty(input.shape[0], out_dim)
+                # if self.gather_input is None or self.gather_input.shape[0] != input.shape[0]:
+                gather_input = input.new_empty(input.shape[0], out_dim)
 
-                gather_input = self.gather_input
                 local_out = gather_input
             else:
                 world_out = input.new_empty(out_dim * world_size, input.shape[0])
@@ -104,13 +103,13 @@ class TensorParallelHead(SuperLayer):
                     world_out, gather_input, group=self.process_group
                 )
             elif SYSTEM == 'sophtpu':
-                if self.gather_outputs is None or not isinstance(self.gather_outputs, list) \
-                    or len(self.gather_outputs) != world_size \
-                        or self.gather_outputs[0].shape[0] != input.shape[0]:
-                    new_outputs = input.new_empty(world_size, gather_input.shape[0], gather_input.shape[1])
-                    self.gather_outputs = [new_outputs[i] for i in range(world_size)]
+                # if self.gather_outputs is None or not isinstance(self.gather_outputs, list) \
+                #     or len(self.gather_outputs) != world_size \
+                #         or self.gather_outputs[0].shape[0] != input.shape[0]:
+                new_outputs = input.new_empty(world_size, gather_input.shape[0], gather_input.shape[1])
+                gather_outputs = [new_outputs[i] for i in range(world_size)]
 
-                world_out = self.gather_outputs
+                world_out = gather_outputs
                 torch.distributed.all_gather(world_out, gather_input, group=self.process_group)
                 world_out = torch.cat(world_out, dim=-1)
             else:
