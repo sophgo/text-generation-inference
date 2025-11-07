@@ -1500,11 +1500,11 @@ class FlashCausalLM(Model):
         position_ids = torch.zeros(bs, dtype=torch.int32, device=self.device)
         slots = torch.arange(bs, dtype=torch.int32, device=self.device)
         input_lengths_tensor = (
-            torch.ones(bs, dtype=torch.int32, device=self.device) * max_s
+            torch.ones(bs, dtype=torch.int32, device=self.device)
         )
-        cache_lengths_tensor = torch.zeros(
+        cache_lengths_tensor = torch.ones(
             bs, dtype=torch.int32, device=self.device
-        )
+        ) * (max_s - 1)
         block_tables = torch.arange(
             max_bt, dtype=torch.int32, device=self.device
         ).repeat(bs)
