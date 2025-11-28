@@ -184,6 +184,7 @@ RUN sed -i 's/archive.ubuntu.com/mirrors.tuna.tsinghua.edu.cn/g' /etc/apt/source
         llvm-15 \
         llvm-15-dev \
         clang-15 \
+        libnuma-dev \
         && rm -rf /var/lib/apt/lists/*
 
 # Install server
