@@ -1505,10 +1505,12 @@ class FlashCausalLM(Model):
         cache_lengths_tensor = torch.ones(
             bs, dtype=torch.int32, device=self.device
         ) * (max_s - 1)
+
+        block_num = math.ceil(max_bt / BLOCK_SIZE)
         block_tables = torch.arange(
-            max_bt, dtype=torch.int32, device=self.device
+            block_num, dtype=torch.int32, device=self.device
         ).repeat(bs)
-        block_tables = block_tables.reshape((bs, max_bt))
+        block_tables = block_tables.reshape((bs, block_num))
 
         seqlen = Seqlen(
             input_lengths=input_lengths_tensor,
