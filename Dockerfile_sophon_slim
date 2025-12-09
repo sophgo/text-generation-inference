@@ -53,10 +53,12 @@ RUN cargo chef prepare --recipe-path recipe.json
 
 FROM chef AS builder
 
-RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-    python3.12-dev
+# RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+#     python3.12-dev
 
 COPY --from=planner /usr/src/recipe.json recipe.json
+
+
 RUN cargo chef cook --profile release-opt --recipe-path recipe.json --features "text-generation-router-v2/ngrok text-generation-router-v3/ngrok text-generation-router/ngrok"
 
 ARG GIT_SHA
@@ -88,10 +90,11 @@ ENV VIRTUAL_ENV=/usr/src/.venv/ \
     PATH=$PATH:/usr/src/.venv/bin/:/root/.local/bin/
     #LD_LIBRARY_PATH=/root/.local/share/uv/python/cpython-3.11.11-linux-x86_64-gnu/lib/
 
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3.12 python3.12-venv
+
 # Script to install uv & create python venv
 RUN curl -LsSf https://astral.sh/uv/install.sh | sh \
-    && uv python install 3.12.3 \
-    && uv venv /usr/src/.venv
+  &&  uv venv -p /usr/bin/python3.12 /usr/src/.venv
 
 # TGI related
 ENV HF_HOME=/data \
