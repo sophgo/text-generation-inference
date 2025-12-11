@@ -1,5 +1,6 @@
 #!/bin/bash
 
+set -x
 set -e
 
 PIP_INDEX_URL="https://pypi.tuna.tsinghua.edu.cn/simple"
@@ -26,6 +27,8 @@ IMAGE_NAME="soph_tgi"
 IMAGE_TAG="3.2.0-slim"
 DOCKERFILE="Dockerfile_sophon_slim"
 DOCKERFILE_SHA256=$(sha256sum ${DOCKERFILE} | cut -c 1-8)
+
+git branch -vv
 
 IMAGE_TAG_PREFIX=${IMAGE_TAG}
 remote_branch=$(git branch -vv | grep '^\*' | awk '{print $4}' | cut -d'[' -f2 | cut -d']' -f1)
