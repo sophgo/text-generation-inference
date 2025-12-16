@@ -633,7 +633,11 @@ class TestModelRunner:
                 if not next_batch:
                     break
 
-            logger.info(f"Real input text: {real_input_text}")
+            real_input_simplified = {
+                i: input_text if len(input_text) <= 400 else input_text[:200] + " ... " + input_text[-200:]
+                for i, input_text in real_input_text.items()
+            }
+            logger.info(f"Real input text: {real_input_simplified}")
             for key in generated_text.keys():
                 logger.info(f"rank: {RANK}, Batch {key}: {generated_text[key]}")
 
