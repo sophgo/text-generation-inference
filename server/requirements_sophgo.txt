@@ -1,6 +1,6 @@
 --find-links https://download.pytorch.org/whl/torch_stable.html
 
-compressed-tensors>=0.9.0
+compressed-tensors==0.12.2
 peft==0.15.1
 transformers==4.51.2
 outlines==0.2.3

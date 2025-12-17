@@ -90,8 +90,8 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
 
 # Python related
 ENV VIRTUAL_ENV=/usr/src/.venv/ \
-    PATH=$PATH:/usr/src/.venv/bin/:/root/.local/bin/
-    LD_LIBRARY_PATH=$LD_LIBRARY_PATH:/root/.local/share/uv/python/cpython-3.12.12-linux-x86_64-gnu/lib/
+    PATH=$PATH:/usr/src/.venv/bin/:/root/.local/bin/ \
+    LD_LIBRARY_PATH=/root/.local/share/uv/python/cpython-3.12.12-linux-x86_64-gnu/lib/
 
 # Script to install uv & create python venv
 RUN curl -LsSf https://astral.sh/uv/install.sh | sh \
