@@ -2151,7 +2151,7 @@ class FlashCausalLM(Model):
         # so it doesn't matter if we override it with bogus values.
         tpu_graph["slots"].fill_(0)
         tpu_graph["slots"][: slots.shape[0]] = slots
-        tpu_graph["input_lengths"].zero_()
+        tpu_graph["input_lengths"].fill_(1)
         tpu_graph["input_lengths"][: input_lengths.shape[0]] = input_lengths
         tpu_graph["cache_lengths"].zero_()
         tpu_graph["cache_lengths"][
