@@ -51,3 +51,7 @@ docker save ${IMAGE_NAME}:${IMAGE_TAG} | bzip2 > docker-${IMAGE_NAME}-${IMAGE_TA
 if docker images -q ${IMAGE_NAME}:${IMAGE_TAG_PREFIX}; then
     docker image rm -f ${IMAGE_NAME}:${IMAGE_TAG_PREFIX}
 fi
+# cleanup image cache
+docker builder prune -f 2>/dev/null || true
+# cleanup dangling images
+docker image prune -f 2>/dev/null || true

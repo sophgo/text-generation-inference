@@ -63,4 +63,6 @@ docker run --rm -v $(pwd):/workspace/ $DOCKER_IMG_DOCUMENT /bin/bash -c 'cd soph
 if docker images -q ${IMAGE_NAME}:${IMAGE_TAG_PREFIX}; then
     docker image rm -f ${IMAGE_NAME}:${IMAGE_TAG_PREFIX}
 fi
+docker builder prune -f 2>/dev/null || true
+docker image prune -f 2>/dev/null || true
 
