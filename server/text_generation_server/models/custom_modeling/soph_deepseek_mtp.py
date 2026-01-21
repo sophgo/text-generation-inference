@@ -400,27 +400,27 @@ class DeepSeekMultiTokenPredictor(nn.Module):
                     cache_lengths = [0, 0, 0, 0]
                 - MTP2:
                     input_lengths = [1, 1, 1, 1]
-                    cache_lengths = [129, 129, 129, 129]
+                    cache_lengths = [128, 128, 128, 128]
                 - MTP3:
                     input_lengths = [1, 1, 1, 1]
-                    cache_lengths = [130, 130, 130, 130]
+                    cache_lengths = [129, 129, 129, 129]
                 generate_token = 1
-            # decode stage:
+            # decode stage: (consider the case where accepted_ids = 1 for all batches)
                 - main model:
                     input_lengths = [4, 4, 4, 4]
-                    cache_lengths = [129, 129, 129, 129]
+                    cache_lengths = [128, 128, 128, 128]
                     generate_token = 4
                 - MTP1:
                     input_lengths = [4, 4, 4, 4]
-                    cache_lengths = [130, 130, 130, 130]
+                    cache_lengths = [128, 128, 128, 128]
                     generate_token = 4
                 - MTP2:
                     input_lengths = [1, 1, 1, 1]
-                    cache_lengths = [131, 131, 131, 131]
+                    cache_lengths = [129, 129, 129, 129]
                     generate_token = 1
                 - MTP3:
                     input_lengths = [1, 1, 1, 1]
-                    cache_lengths = [132, 132, 132, 132]
+                    cache_lengths = [130, 130, 130, 130]
                     generate_token = 1
             """
             if self.n_predict > 1:
