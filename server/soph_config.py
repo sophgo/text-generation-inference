@@ -1,6 +1,9 @@
 import os
 import ctypes as ct
 
+CHECK_LOGITS = os.getenv("CHECK_LOGITS")
+DUMP_LOGITS = os.getenv("DUMP_LOGITS")
+
 SIMULATE_RANK_NUM = int(os.getenv("SIMULATE_RANK_NUM", "1"))
 SLOG_LEVEL = os.getenv("SLOG_LEVEL", 'INFO')
 
@@ -43,7 +46,7 @@ from loguru import logger
 def torch_tensor_dump(tensor, name):
     import torch
     logger.info(f"Dump pytorch tensor: {name}, shape: {tensor.shape}")
-    path = f'{TENSOR_DUMP_PATH}/others/{os.getenv("RANK", "0")}/{"tpu" if USE_SOPHTPU else "gpu"}'
-    os.makedirs(path, exist_ok=True)
-    file_name = f'{name}.pth'
-    torch.save(tensor, os.path.join(path, file_name))
+    # path = f'{TENSOR_DUMP_PATH}/others/{os.getenv("RANK", "0")}/{"tpu" if USE_SOPHTPU else "gpu"}'
+    os.makedirs(os.path.dirname(name), exist_ok=True)
+    # file_name = f'{name}.pth'
+    torch.save(tensor, name)

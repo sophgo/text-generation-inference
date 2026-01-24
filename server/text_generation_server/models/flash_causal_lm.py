@@ -2325,6 +2325,17 @@ class FlashCausalLM(Model):
             token_i = batch.max_current_length,
         )
 
+        if soph_config.CHECK_LOGITS:
+            refdata = torch.load(os.path.join(soph_config.CHECK_LOGITS, f'logits_{os.getenv("TOKEN_IDX", "0")}.pt'))
+            max_diff = torch.max(torch.abs(refdata - next_token_logits))
+            cosine_sim = torch.nn.functional.cosine_similarity(refdata.flatten(), next_token_logits.flatten(), dim=0)
+            logger.warning(f'@@@@ Checking logits at token idx {os.getenv("TOKEN_IDX", "0")}: Cosine similarity: {cosine_sim}, Max difference: {max_diff}')
+            assert cosine_sim >= 0.995, f'Logits do not match reference data at token idx {os.getenv("TOKEN_IDX", "0")}'
+        if soph_config.DUMP_LOGITS:
+            os.makedirs(soph_config.DUMP_LOGITS, exist_ok=True)
+            soph_config.torch_tensor_dump(next_token_logits, os.path.join(soph_config.DUMP_LOGITS, f'logits_{os.getenv("TOKEN_IDX", "0")}.pt'))
+            logger.warning(f'@@@@ Dumpped logits at token idx {os.getenv("TOKEN_IDX", "0")}.')
+
         if SYSTEM == 'sophtpu' and speculate_method == 'deepseek_mtp':
             mtp_input_ids = None
             if prefill:
