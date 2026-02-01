@@ -9,6 +9,7 @@ from loguru import logger
 from typing import Dict
 from text_generation_server.pb.generate_pb2 import GrammarType
 from text_generation_server.utils.import_utils import SYSTEM
+from text_generation_server.utils.soph_utils import mask_manager
 
 from outlines.fsm.guide import RegexGuide
 
@@ -273,11 +274,17 @@ class HeterogeneousTopPLogitsWarper(LogitsProcessor):
 
         if SYSTEM != "sophtpu" or RANK == 0:
             sorted_logits, sorted_indices = torch.sort(scores, descending=False)
-            probs = sorted_logits.softmax(dim=-1)
-            # This is way faster for some reason
-            for i in range(probs.shape[0]):
-                probs[i] = probs[i].cumsum(dim=-1)
-
+            sorted_logits_tpu = sorted_logits.to(scores_on_tpu.device).to(scores_on_tpu.dtype)
+            probs_tpu = sorted_logits_tpu.softmax(dim=-1)
+            probs_tpu_cumsum = torch.zeros_like(probs_tpu)
+            torch.ops.my_ops.cumsum_last_dim(
+                probs_tpu,
+                mask_manager.get_inner_mask(128, probs_tpu.dtype, probs_tpu.device),
+                mask_manager.get_inter_mask(128, probs_tpu.dtype, probs_tpu.device),
+                mask_manager.get_inter_core_mask(8, probs_tpu.dtype, probs_tpu.device),
+                probs_tpu_cumsum
+            )
+            probs = probs_tpu_cumsum.to(torch.float32).cpu()
             # Remove tokens with cumulative top_p above the threshold (token with 0 are kept)
             sorted_indices_to_remove = probs <= self.top_p_opposite
 

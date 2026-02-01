@@ -327,3 +327,37 @@ def weight_dequant(model_id, quantize, dtype):
                     )
         logger.warning(f"Weight dequant success.")
     return dequant_path
+
+class MaskManager:
+    def __init__(self):
+        self._mask_cache = {}
+
+    @staticmethod
+    def _get_cache_key(size: int, dtype: torch.dtype, device: torch.device, mask_type: str, diagonal: int = 0):
+        return f"{mask_type}_{size}_{dtype}_{device.type}_{diagonal}"
+
+    def get_inner_mask(self, size: int, dtype: torch.dtype, device: torch.device):
+        key = self._get_cache_key(size, dtype, device, "inner")
+        if key not in self._mask_cache:
+            mask = torch.triu(torch.ones(size, size, dtype=dtype, device=device))
+            self._mask_cache[key] = mask
+        return self._mask_cache[key]
+
+    def get_inter_mask(self, size: int, dtype: torch.dtype, device: torch.device, diagonal: int = -1):
+        key = self._get_cache_key(size, dtype, device, "inter", diagonal)
+        if key not in self._mask_cache:
+            mask = torch.tril(torch.ones(size, size, dtype=dtype, device=device), diagonal=diagonal)
+            self._mask_cache[key] = mask
+        return self._mask_cache[key]
+
+    def get_inter_core_mask(self, size: int, dtype: torch.dtype, device: torch.device, diagonal: int = -1):
+        key = self._get_cache_key(size, dtype, device, "inter_core", diagonal)
+        if key not in self._mask_cache:
+            mask = torch.tril(torch.ones(size, size, dtype=dtype, device=device), diagonal=diagonal)
+            self._mask_cache[key] = mask
+        return self._mask_cache[key]
+
+    def clear_cache(self):
+        self._mask_cache.clear()
+
+mask_manager = MaskManager()
