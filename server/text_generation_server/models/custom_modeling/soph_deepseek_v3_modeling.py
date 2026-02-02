@@ -553,7 +553,6 @@ class DeepseekV3Attention(torch.nn.Module):
                 mask,
                 input_lengths,
                 cache_lengths,
-                topk_indices,
                 self.num_heads,
 		        generate_token,
                 self.q_lora_rank,
@@ -565,7 +564,6 @@ class DeepseekV3Attention(torch.nn.Module):
                 self.weight_block_size,
                 block_tables.shape[1],
                 kv_cache.key.shape[1],
-                topk_indices.shape[1],
                 self.softmax_scale,
                 2 if is_prefill else 3)
         else:
