@@ -44,8 +44,8 @@ if [ -n "$(docker images -q ${IMAGE_NAME}:${IMAGE_TAG_PREFIX}* 2> /dev/null)" ];
 fi
 
 # build & export docker image
-docker build --build-arg PIP_INDEX_URL=${PIP_INDEX_URL} -f ${DOCKERFILE} -t ${IMAGE_NAME}:${IMAGE_TAG} .
-docker save ${IMAGE_NAME}:${IMAGE_TAG} | bzip2 > docker-${IMAGE_NAME}-${IMAGE_TAG}-${DOCKERFILE_SHA256}-${COMMIT_ID}-${TORCH_TPU_COMMIT_ID}.tar.bz2
+docker build --build-arg PIP_INDEX_URL=${PIP_INDEX_URL} -f ${DOCKERFILE} -t ${IMAGE_NAME}:${IMAGE_TAG_PREFIX} .
+docker save ${IMAGE_NAME}:${IMAGE_TAG_PREFIX} | bzip2 > docker-${IMAGE_NAME}-${IMAGE_TAG}-${DOCKERFILE_SHA256}-${COMMIT_ID}-${TORCH_TPU_COMMIT_ID}.tar.bz2
 
 # clean docker iamge
 if docker images -q ${IMAGE_NAME}:${IMAGE_TAG_PREFIX}; then
