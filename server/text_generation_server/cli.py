@@ -69,6 +69,8 @@ def serve(
             os.getenv("MASTER_PORT", None) is not None
         ), "MASTER_PORT must be set when sharded is True"
 
+    # Import compressed_tensors first to prevent it overriding our loguru config
+    import compressed_tensors
     # Remove default handler
     logger.remove()
     logger.add(
