@@ -111,4 +111,7 @@ res=$?
 clean_container "$CONTAINER_ID"
 clean_image "$IMAGE_ID"
 
+docker builder prune -f 2>/dev/null || true
+docker image prune -f 2>/dev/null || true
+
 exit $res
