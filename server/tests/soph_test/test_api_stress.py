@@ -69,13 +69,13 @@ class TextTools:
             truncation_side=truncation_side,
             trust_remote_code=False,
         )
-    
+
     def text2token(self, text):
         return self.tokenizer(text, return_tensors="pt", add_special_tokens=False).input_ids
-    
+
     def token2text(self, tokens):
         return self.tokenizer.decode(tokens, skip_special_tokens=False, clean_up_tokenization_spaces=True)
-    
+
     def padding_and_truncation(self, text, max_length):
         padded_tokens = self.tokenizer(
             text,
@@ -118,47 +118,7 @@ class Params:
         self.max_total_tokens = max_total_tokens
         self.max_batch_size = max_batch_size
 
-        self.dist_prob = [
-            # input range, output, probability
-            ((0, 256), 1024, 0.02),
-            ((256, 512), 2048, 0.04),
-            ((512, 1024), 4096, 0.06),
-            ((512, 1024), 4096, 0.03),
-            ((1024, 2048), 4096, 0.08),
-            ((1024, 2048), 4096, 0.04),
-            ((2048, 4096), 4096, 0.2),
-            ((2048, 4096), 4096, 0.05),
-            ((4096, 8192), 4096, 0.2),
-            ((4096, 8192), 2048, 0.05),
-            ((8192, 16384), 4096, 0.1),
-            ((8192, 16384), 2048, 0.05),
-            ((16384, 32768), 4096, 0.08),
-        ]
-
-        self.input_dist = [
-            ((5, 1024), 0.2),
-            ((1025, 2048), 0.15),
-            ((2049, 3584), 0.2),
-            ((3585, 5120), 0.15),
-            ((5121, 10240), 0.1),
-            ((10241, 16384), 0.1),
-            ((16385, 32768), 0.1),
-        ]
-        self.output_dist = [
-            ((5, 1024), 0.2),
-            ((1025, 2048), 0.25),
-            ((2049, 3584), 0.2),
-            ((3585, 5120), 0.15),
-            ((5121, 10240), 0.1),
-            ((10241, 16384), 0.1),
-        ]
-        self.batch_dist = [
-            ((1, 5), 0.2),
-            ((6,10), 0.3),
-            ((11, 20), 0.25),
-            ((21, 50), 0.15),
-            ((51, 128), 0.1),
-        ]
+        self._generate_dynamic_distributions()
 
         self.row_repeat = []
         for idx, item in enumerate(self.dist_prob):
@@ -173,13 +133,78 @@ class Params:
         for idx, item in enumerate(self.batch_dist):
             self.batch_repeat += [idx] * int(item[1] * 100)
 
+    def _generate_dynamic_distributions(self):
+        # input range
+        input_ranges = []
+        if self.max_input_tokens <= 1024:
+            input_ranges = [((5, self.max_input_tokens), 1.0)]
+        elif self.max_input_tokens <= 4096:
+            input_ranges = [
+                ((5, 512), 0.4),
+                ((513, 1024), 0.3),
+                ((1025, self.max_input_tokens), 0.3)
+            ]
+        else:
+            input_ranges = [
+                ((5, 512), 0.3),
+                ((513, 1024), 0.25),
+                ((1025, 2048), 0.2),
+                ((2049, 4096), 0.15),
+                ((4097, min(self.max_input_tokens, 32768)), 0.1)
+            ]
+
+        # output range
+        max_output_tokens = min(self.max_total_tokens - 100, 4096)  # 留出100个token给输入
+        if max_output_tokens <= 1024:
+            output_ranges = [((5, max_output_tokens), 1.0)]
+        elif max_output_tokens <= 2048:
+            output_ranges = [
+                ((5, 1024), 0.5),
+                ((1025, max_output_tokens), 0.5)
+            ]
+        else:
+            output_ranges = [
+                ((5, 1024), 0.4),
+                ((1025, 2048), 0.35),
+                ((2049, max_output_tokens), 0.25)
+            ]
+
+        # batch size
+        if self.max_batch_size <= 10:
+            batch_ranges = [((1, self.max_batch_size), 1.0)]
+        elif self.max_batch_size <= 50:
+            batch_ranges = [
+                ((1, 5), 0.3),
+                ((6, 10), 0.4),
+                ((11, self.max_batch_size), 0.3)
+            ]
+        else:
+            batch_ranges = [
+                ((1, 5), 0.2),
+                ((6, 10), 0.3),
+                ((11, 20), 0.25),
+                ((21, 50), 0.15),
+                ((51, min(self.max_batch_size, 128)), 0.1)
+            ]
+
+        self.input_dist = input_ranges
+        self.output_dist = output_ranges
+        self.batch_dist = batch_ranges
+
+        self.dist_prob = [
+            # input range, output, probability
+            ((0, min(512, self.max_input_tokens)), min(1024, max_output_tokens), 0.4),
+            ((256, min(512, self.max_input_tokens)), min(1024, max_output_tokens), 0.4),
+            ((512, min(640, self.max_input_tokens)), min(1024, max_output_tokens), 0.2),
+        ]
+
     def rand_gen_(self):
         row_select = random.choice(self.row_repeat)
         input_range, output, _ = self.dist_prob[row_select]
         input_length = random.randint(input_range[0], input_range[1])
         output_length = output
         return input_length, output_length
-    
+
     def rand_gen(self):
         input_row_select = random.choice(self.input_repeat)
         input_range, _ = self.input_dist[input_row_select]
@@ -188,7 +213,7 @@ class Params:
         output_range, _ = self.output_dist[output_row_select]
         output_length = random.randint(output_range[0], output_range[1])
         return input_length, output_length
-        
+
     def rand_gen_batch(self):
         batch_row_select = random.choice(self.batch_repeat)
         batch_range, _ = self.batch_dist[batch_row_select]
@@ -201,24 +226,35 @@ class Params:
         output_tokens = []
 
         try_idx = 0
-        while len(input_tokens) < batch and try_idx < 10:
+        max_tries = 20
+        while len(input_tokens) < batch and try_idx < max_tries:
             input_length, output_length = self.rand_gen()
+
+            current_total_input = sum(input_tokens) + input_length
+            current_total_output = sum(output_tokens) + output_length
+            current_batch_total = current_total_input + current_total_output
+
             if (
-                sum(input_tokens) + input_length <= self.max_batch_prefill_tokens
-            ) and (
-                input_length + output_length <= self.max_total_tokens
-            ) and (
-                sum(input_tokens)
-                + input_length
-                + sum(output_tokens)
-                + output_length
-                <= self.max_batch_total_tokens
+                current_total_input <= self.max_batch_prefill_tokens and
+                input_length + output_length <= self.max_total_tokens and
+                current_batch_total <= self.max_batch_total_tokens and
+                input_length <= self.max_input_tokens and
+                len(input_tokens) < self.max_batch_size
             ):
                 input_tokens.append(input_length)
                 output_tokens.append(output_length)
                 try_idx = 0
             else:
                 try_idx += 1
+
+        if len(input_tokens) == 0:
+            min_input = min(100, self.max_input_tokens)
+            min_output = min(50, self.max_total_tokens - min_input)
+            if min_input > 0 and min_output > 0:
+                input_tokens = [min_input]
+                output_tokens = [min_output]
+        # print(f"max input_tokens: {max(input_tokens)}")
+        print(f"max output_tokens: {max(output_tokens)}, max_total_tokens: {self.max_total_tokens}")
         return batch, input_tokens, output_tokens
 
 
@@ -234,8 +270,13 @@ if __name__ == "__main__":
     args = parse_args()
     text_tools = TextTools(args.model_id)
     model = Model()
-    with open("tests/soph_test/dataset/wikipedia/llm_survey.txt", "r") as f:
-        text = f.read()
+
+    try:
+        with open("tests/soph_test/dataset/wikipedia/llm_survey.txt", "r") as f:
+            text = f.read()
+    except FileNotFoundError:
+        text = "This is a test text for stress testing. " * 1000
+        print("Warning: llm_survey.txt not found, using default text")
 
     param = Params(
         max_batch_total_tokens=args.max_batch_total_tokens,
@@ -244,6 +285,12 @@ if __name__ == "__main__":
         max_total_tokens=args.max_total_tokens,
         max_batch_size=args.max_batch_size
     )
+
+    print(f"Generated distributions based on input parameters:")
+    print(f"Input distribution: {param.input_dist}")
+    print(f"Output distribution: {param.output_dist}")
+    print(f"Batch distribution: {param.batch_dist}")
+
     all_start = time.time()
     for idx in range(args.loop):
         case_start = time.time()
@@ -257,8 +304,9 @@ if __name__ == "__main__":
             )
             for input_token in input_tokens
         ]
+
         pretask_text = text_tools.padding_and_truncation(
-            text, max_length=1024
+            text, max_length=args.max_input_tokens
         )
 
         asyncio.run(single_task(batch_input_text, pretask_text, output_tokens))
@@ -266,7 +314,6 @@ if __name__ == "__main__":
         print(f"case {idx} done, cost: {case_end - case_start:.1f}s")
     all_end = time.time()
     print(f"all done, cost: {all_end - all_start:.1f}s")
-
 
 '''
 这个脚本用于测试TGI API，主要通过生成不同batch、不同长度的输入和输出tokens来评估服务可用性。
