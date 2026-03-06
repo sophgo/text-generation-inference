@@ -644,6 +644,7 @@ class DeepseekV3MLP(nn.Module):
 
         return output
 
+g_routed_experts = None
 
 class DeepseekV3MoE(nn.Module):
     def __init__(
@@ -732,6 +733,29 @@ class DeepseekV3MoE(nn.Module):
         self.process_group = weights.process_group
         self.max_seq_len = 0
 
+    def get_fixed_experts(self, seq_len):
+        global g_routed_experts
+        if g_routed_experts is not None:
+            return g_routed_experts
+
+        activated_expert_num = 192
+
+        # 1. randomly select activated_expert_num expert indices from range(0, 256)
+        activated_experts = torch.randperm(self.n_routed_experts)[:activated_expert_num]
+
+        # 2. for each token, randomly select top_k (aka num_experts_per_tok) from these indices
+        # sample indices into activated_experts
+        rand_idx = torch.randint(
+            low=0,
+            high=activated_expert_num,
+            size=(seq_len, self.top_k)
+        )
+
+        routed_experts = activated_experts[rand_idx].to(torch.int32)
+
+        g_routed_experts = routed_experts.to(self.gate_weights.device)
+        return g_routed_experts
+
     def update_buffer(self, seqlen, device, force_update=False):
         if not force_update and seqlen <= self.max_seq_len:
             return
@@ -785,6 +809,9 @@ class DeepseekV3MoE(nn.Module):
         selected_experts_middle = None
         routing_weights_middle = None
         num_select_experts = None
+
+        #if seq_len <= 128:
+        #    selected_experts = self.get_fixed_experts(seq_len)
 
         block_size = 128
         num_experts = self.n_routed_experts
