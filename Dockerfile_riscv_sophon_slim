@@ -65,6 +65,7 @@ COPY --from=planner /usr/src/recipe.json recipe.json
 
 ENV AWS_LC_SYS_USE_PREBUILT=1
 # 使用 cargo-chef 预构建依赖
+COPY rust-toolchain.toml rust-toolchain.toml
 RUN cargo chef cook --profile release-opt --recipe-path recipe.json --features "text-generation-router/riscv text-generation-router-v2/riscv text-generation-router-v3/riscv"
 
 # 复制项目文件
@@ -73,7 +74,6 @@ ARG DOCKER_LABEL
 
 COPY Cargo.lock Cargo.lock
 COPY Cargo.toml Cargo.toml
-COPY rust-toolchain.toml rust-toolchain.toml
 COPY proto proto
 COPY benchmark benchmark
 COPY router router

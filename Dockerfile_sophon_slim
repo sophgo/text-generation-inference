@@ -61,7 +61,7 @@ FROM chef AS builder
 
 COPY --from=planner /usr/src/recipe.json recipe.json
 
-
+COPY rust-toolchain.toml rust-toolchain.toml
 RUN cargo chef cook --profile release-opt --recipe-path recipe.json --features "text-generation-router-v2/ngrok text-generation-router-v3/ngrok text-generation-router/ngrok"
 
 ARG GIT_SHA
@@ -69,7 +69,6 @@ ARG DOCKER_LABEL
 
 COPY Cargo.lock Cargo.lock
 COPY Cargo.toml Cargo.toml
-COPY rust-toolchain.toml rust-toolchain.toml
 COPY proto proto
 COPY benchmark benchmark
 COPY router router
