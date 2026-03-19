@@ -774,10 +774,6 @@ class DeepseekV3MoE(nn.Module):
         out: torch.Tensor,
         gathered_experts_out_buf: torch.Tensor,
         shared_expert_out_buf: torch.Tensor,
-        selected_experts_middle: torch.Tensor,
-        routing_weights_middle: torch.Tensor,
-        gather_buffer: torch.Tensor,
-        scatter_buffer: torch.Tensor,
         is_graph_mode,
         default_device,
         default_dtype):
@@ -810,6 +806,8 @@ class DeepseekV3MoE(nn.Module):
         # gathered_experts_out_buf is of shape (seq x k x hs)
         output_sample = None
         input_sample = None
+        selected_experts_middle = None
+        routing_weights_middle = None
         num_select_experts = None
 
         #if seq_len <= 128:
@@ -828,7 +826,6 @@ class DeepseekV3MoE(nn.Module):
                                                 selected_experts, routing_weights,
                                                 num_select_experts,
                                                 selected_experts_middle, routing_weights_middle,
-                                                gather_buffer, scatter_buffer,
                                                 block_size, num_experts, num_experts_per_tok,
                                                 use_grouped_topk, num_expert_group, topk_group,
                                                 None, None, None, False)
@@ -912,10 +909,6 @@ class DeepseekV3Layer(nn.Module):
         indexer_buffer,
         gathered_experts_out_buf: torch.Tensor,
         shared_expert_out_buf: torch.Tensor,
-        selected_experts_middle: torch.Tensor,
-        routing_weights_middle: torch.Tensor,
-        gather_buffer: torch.Tensor,
-        scatter_buffer: torch.Tensor,
         is_graph_mode,
         default_device,
         default_dtype,
@@ -952,10 +945,6 @@ class DeepseekV3Layer(nn.Module):
             rms_buffer, mlp_buffer,
             gathered_experts_out_buf,
             shared_expert_out_buf,
-            selected_experts_middle,
-            routing_weights_middle,
-            gather_buffer,
-            scatter_buffer,
             is_graph_mode,
             default_device,
             default_dtype)
@@ -1002,7 +991,6 @@ class DeepseekV3Model(torch.nn.Module):
         self.num_heads = self.layers[0].self_attn.num_heads
         self.num_key_value_heads = self.layers[0].self_attn.num_key_value_heads
         self.num_experts_per_tok = config.num_experts_per_tok
-        self.n_routed_experts = config.n_routed_experts
         self.q_lora_rank = config.q_lora_rank
         self.kv_lora_rank = config.kv_lora_rank
         self.qk_nope_head_dim = config.qk_nope_head_dim
@@ -1076,12 +1064,6 @@ class DeepseekV3Model(torch.nn.Module):
                 device=default_device, dtype=default_dtype)
             self.shared_expert_out_buf =torch.empty_like(hidden_states)
 
-            self.selected_experts_middle = torch.empty(self.n_routed_experts, hidden_states.shape[0], dtype = torch.int32, device=default_device)
-            self.routing_weights_middle = torch.empty(self.n_routed_experts * 2, hidden_states.shape[0], dtype = torch.int32, device=default_device)
-            self.gather_buffer = torch.empty(self.n_routed_experts, hidden_states.shape[0], dtype = torch.int32, device=default_device)
-            self.scatter_buffer = torch.empty(self.n_routed_experts, hidden_states.shape[0], self.num_experts_per_tok, dtype = torch.int32, device=default_device)
-
-
         mlp_buffer = self.mlp_buffer
         rms_buffer = self.rms_buffer
         attn_buffer = self.attn_buffer
@@ -1128,10 +1110,6 @@ class DeepseekV3Model(torch.nn.Module):
                 indexer_buffer,
                 self.gathered_experts_out_buf,
                 self.shared_expert_out_buf,
-                self.selected_experts_middle,
-                self.routing_weights_middle,
-                self.gather_buffer,
-                self.scatter_buffer,
                 is_graph_mode,
                 default_device,
                 default_dtype,
@@ -1191,4 +1169,3 @@ class FlashDeepseekV3ForCausalLM(torch.nn.Module):
             return logits, hidden_states
         else:
             return logits, speculative_logits
-
