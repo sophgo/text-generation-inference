@@ -157,7 +157,7 @@ def collect_meta():
     try:
         # get SN number
         driver = subprocess.check_output("/opt/tpuv7/tpuv7-current/bin/test_tpuv7_manager 0 1", shell=True).decode(
-            "utf-8"
+            "latin-1"
         )
     except subprocess.CalledProcessError as e:
         logger.error(f"Failed to collect driver version info: {e}")
@@ -643,7 +643,7 @@ class TestModelRunner:
 
                 # In multi-batch MTP, ranks may finish at different iterations;
                 # Inference is finished only when all requests have completed.
-                if finished_num == batch:
+                if finished_num == batch_size:
                     all_finished = True
                 logger.info(f"Token {i} {[g.tokens.texts for g in generations]}, Time: {(generate_end - generate_start) / 1e6:.2f}ms")
                 if all_finished or next_batch is None:
@@ -663,7 +663,7 @@ class TestModelRunner:
             TPS = batch*((max(generated_tokens_len) - 1)/(decode_time_ms/1000))
             logger.warning(f"Total decode time: {decode_time_ms:.1f}ms for {i} rounds decoding; ")
         else:
-            TPS = batch / np.mean(time_list[1:]) * 1000**3
+            TPS = batch_size / np.mean(time_list[1:]) * 1000**3
         logger.warning(
             f"rank: {RANK}, Real input length: {real_input_tokens_len}, real output length: {generated_tokens_len}"
         )
