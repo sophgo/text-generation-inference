@@ -1026,6 +1026,8 @@ class DeepseekV3Model(torch.nn.Module):
         self.attn_buffer = None
         self.rms_buffer  = None
         self.indexer_buffer = None
+        self.gathered_experts_out_buf = None
+        self.gathered_experts_out_capacity = 0
 
     def forward(
         self,
@@ -1042,12 +1044,12 @@ class DeepseekV3Model(torch.nn.Module):
         hidden_states = self.embed_tokens(input_ids)
         default_device = hidden_states.device
         default_dtype = hidden_states.dtype
+        seqlen = hidden_states.shape[0]
         residual = None
         is_graph_mode = input_lengths.device.type != 'cpu'
         if is_graph_mode or self.mlp_buffer is None or hidden_states.shape[0] != self.mlp_buffer.shape[0]:
             self.rms_buffer = torch.empty_like(hidden_states)
             self.attn_buffer = {}
-            seqlen = hidden_states.shape[0]
             # logger.info(f"seqlen: {seqlen}, hidden_states.shape: {hidden_states.shape}")
             self.attn_buffer["attn_out"] = hidden_states.new_empty((seqlen, self.num_heads, self.value_head_size))
             self.attn_buffer["o_proj_out"] = torch.empty_like(hidden_states)
@@ -1069,12 +1071,28 @@ class DeepseekV3Model(torch.nn.Module):
                 self.indexer_buffer["indices_mask_buffer"] = hidden_states.new_empty((max_s, max_s), dtype=torch.int32)
 
             self.mlp_buffer = torch.empty_like(hidden_states)
+            self.shared_expert_out_buf =torch.empty_like(hidden_states)
+
+        need_gathered_realloc = (
+            self.gathered_experts_out_buf is None
+            or seqlen > self.gathered_experts_out_capacity
+            or self.gathered_experts_out_buf.device != default_device
+            or self.gathered_experts_out_buf.dtype != default_dtype
+            or self.gathered_experts_out_buf.shape[1] != self.num_experts_per_tok
+            or self.gathered_experts_out_buf.shape[2] != hidden_states.size(1)
+        )
+        if need_gathered_realloc:
+            new_capacity = max(1, self.gathered_experts_out_capacity)
+            while new_capacity < seqlen:
+                new_capacity *= 2
+            self.gathered_experts_out_capacity = new_capacity
             self.gathered_experts_out_buf = torch.empty(
-                hidden_states.size(0),
+                new_capacity,
                 self.num_experts_per_tok,
                 hidden_states.size(1),
-                device=default_device, dtype=default_dtype)
-            self.shared_expert_out_buf =torch.empty_like(hidden_states)
+                device=default_device,
+                dtype=default_dtype,
+            )
 
             self.selected_experts_middle = torch.empty(self.n_routed_experts, hidden_states.shape[0], dtype = torch.int32, device=default_device)
             self.routing_weights_middle = torch.empty(self.n_routed_experts * 2, hidden_states.shape[0], dtype = torch.int32, device=default_device)
@@ -1126,7 +1144,7 @@ class DeepseekV3Model(torch.nn.Module):
                 rms_buffer,
                 mlp_buffer,
                 indexer_buffer,
-                self.gathered_experts_out_buf,
+                self.gathered_experts_out_buf[:seqlen],
                 self.shared_expert_out_buf,
                 self.selected_experts_middle,
                 self.routing_weights_middle,
